@@ -418,6 +418,41 @@ test("AMEND accepts newly attached venue-overview for single-space baseline and 
   );
 });
 
+test("AMEND carries a corrected drawing of an overview the baseline was published with", async () => {
+  const venueId = "taipei-expo-park-zhengyan-hall";
+  const overviewPath = `references/venue-overviews/${venueId}.json`;
+  const drawing = (railY) => `${JSON.stringify({
+    schema: "venue-overview/1", venueId, viewBox: { width: 800, height: 500 },
+    layers: { rail: [{ id: "rail", points: [{ x: 0, y: railY }, { x: 800, y: railY }], stations: [] }] },
+    buildings: [{ id: "main", venueSpaceId: "zhengyan-exhibition-area", label: "全館", rect: { x: 100, y: 150, width: 120, height: 60 }, orientation: "horizontal", roof: "gable", kind: "hall" }],
+    sources: [{ id: "official-source", kind: "venue-official", url: "https://venue.example.invalid/campus", retrievedAt: "2026-09-01T00:00:00.000Z" }],
+    provenance: { "/viewBox": ["official-source"], "/buildings": ["official-source"] },
+  }, null, 2)}\n`;
+  const withOverview = async (references, content) => ({
+    selection: { ...references.selection, venues: references.selection.venues.map((venue) => ({ ...venue, overview: { id: venueId, path: overviewPath } })) },
+    files: [...references.files.filter((file) => file.path !== overviewPath), { path: overviewPath, sha256: await sha256Hex(content), content }]
+      .sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0),
+  });
+  const fixture = await amendmentFixture(runner, async (snapshot) => { snapshot.references = await withOverview(snapshot.references, drawing(300)); });
+  const baselineJson = JSON.stringify(fixture.baseline);
+  const amend = async (references) => {
+    const snapshotJson = JSON.stringify({ schema: "organizer-submission-snapshot/4", operation: "AMEND", candidateId: "amend-redrawn-overview", candidateVersion: 2,
+      eventId: fixture.baseline.event.id, draft: fixture.baseline.draft, contentUpdatedAt: "2026-09-16T00:00:00.000Z", references,
+      amendment: { baselineJson, baselineSha256: hash(baselineJson), changes: [] }, import: fixture.snapshot.import, maps: fixture.baseline.maps });
+    return buildApprovedPublicationArtifacts({ snapshotJson, approvalHash: hash(snapshotJson) });
+  };
+  const redrawn = drawing(420);
+  const artifacts = await amend(await withOverview(fixture.baseline.references, redrawn));
+  assert.equal(artifacts.files.find((file) => file.path === overviewPath)?.text, redrawn);
+
+  // Only the overview's own drawing may change: a renamed venue still breaks the baseline.
+  const renamed = await withOverview(fixture.baseline.references, redrawn);
+  const venueFile = renamed.files.find((file) => file.path === `references/venues/${venueId}.json`);
+  venueFile.content = venueFile.content.replace(/"name": "[^"]+"/, '"name": "改名的場館"');
+  venueFile.sha256 = await sha256Hex(venueFile.content);
+  await assert.rejects(amend(renamed), (error) => error?.code === "snapshot_mismatch");
+});
+
 test("admin reference edit/delete rejects venue-overview without mutating the stored row", async () => {
   const overviewRecord = multiRefs.find((record) => record.schema === "venue-overview/1");
   const jsonText = `${JSON.stringify(overviewRecord, null, 2)}\n`;
