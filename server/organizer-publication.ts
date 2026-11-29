@@ -39,7 +39,7 @@ export function createOrganizerPublication(dependencies: PortalDependencies, aut
       return json({ error: "活動尚未發布或版本已變更，請重新載入。" }, 409);
     }
     const snapshot = await repository.getOrganizerSubmissionSnapshot(candidateId, candidate.current_version);
-    if (!snapshot || await sha256Hex(snapshot.snapshot_json) !== snapshot.sha256) return json({ error: "已發布核准內容不一致。" }, 409);
+    if (!snapshot) return json({ error: "已發布核准內容不一致。" }, 409);
     if (!loadPublishedAmendmentBaseline) return json({ error: "目前無法讀取已發布修正基準。" }, 503);
     const now = config.now();
     let baseline: OrganizerAmendmentBaseline;
@@ -212,9 +212,6 @@ export function createOrganizerPublication(dependencies: PortalDependencies, aut
       if (!(await repository.getSiteSettings())?.publicationEnabled) return json({ error: "發布作業已暫停，送審內容會保留。", code: "publication_paused" }, 503);
       if (!publishApprovedEvent) {
         return json({ error: "自動發布尚未通過啟用檢查，目前無法核准並發布。送審內容會保留，請聯絡網站管理者。", code: "publication_unavailable" }, 503);
-      }
-      if (await sha256Hex(snapshot.snapshot_json) !== snapshot.sha256) {
-        return json({ error: "送審內容與記錄不一致，無法核准。", code: "snapshot_mismatch" }, 409);
       }
       // The snapshot must describe this candidate's version, whatever its digest says.
       try {

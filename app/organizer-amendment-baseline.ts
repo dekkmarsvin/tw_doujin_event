@@ -3,7 +3,6 @@ import type { parseEventDataPin } from "./event-data-pin.mjs";
 import { planOrganizerAmendment } from "./organizer-amendment.mjs";
 import { organizerPublishedAreaIds, parseOrganizerEventDraft, type OrganizerEventDraft } from "./organizer-event";
 import type { OrganizerNormalizedImportRow } from "./organizer-import";
-import { sha256Hex } from "./portal-crypto";
 import { assertBaselineProvenance, type OrganizerBaselineAdoption } from "./organizer-baseline-adoption";
 
 export type AmendmentPublishedSource = {
@@ -29,8 +28,7 @@ export class AmendmentBaselineError extends Error {
   constructor(public code: "amendment_baseline_changed" | "amendment_publication_pending" | "amendment_baseline_unavailable",
     message: string, public status: 409 | 503 = 409) { super(message); }
 }
-export async function readOrganizerAmendmentBaseline(json: string, expectedHash: string) {
-  if (await sha256Hex(json) !== expectedHash) throw new Error("修正基準的完整性檢查失敗。");
+export async function readOrganizerAmendmentBaseline(json: string) {
   const baseline = JSON.parse(json) as OrganizerAmendmentBaseline;
   if (!parseOrganizerEventDraft(baseline.draft)) throw new Error("修正基準格式無效。");
   await assertBaselineProvenance(baseline);

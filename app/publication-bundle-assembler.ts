@@ -1,17 +1,8 @@
 type PublicationFileInput = { path: string; content: string | unknown };
 
-export type PublicationBundleFile = { path: string; text: string; sha256: string };
+export type PublicationBundleFile = { path: string; text: string };
 
 const EVENT_ID = /^[a-z0-9][a-z0-9-]*$/u;
-const encoder = new TextEncoder();
-
-function hex(bytes: ArrayBuffer) {
-  return [...new Uint8Array(bytes)].map((value) => value.toString(16).padStart(2, "0")).join("");
-}
-
-async function sha256(text: string) {
-  return hex(await crypto.subtle.digest("SHA-256", encoder.encode(text)));
-}
 
 function serialized(content: unknown) {
   return typeof content === "string" ? content : `${JSON.stringify(content, null, 2)}\n`;
@@ -32,7 +23,7 @@ function publicationPathAllowed(eventId: string, path: string) {
   return /^references\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_.-]+\.json$/u.test(path);
 }
 
-/** The files an approval produces, sorted, serialized and hashed. */
+/** The files an approval produces, sorted and serialized. */
 export async function assemblePublicationFiles(eventId: string, files: readonly PublicationFileInput[]) {
   const seen = new Set<string>();
   const output: PublicationBundleFile[] = [];
@@ -41,7 +32,7 @@ export async function assemblePublicationFiles(eventId: string, files: readonly 
     if (seen.has(file.path)) throw new Error(`Duplicate publication path: ${file.path}`);
     seen.add(file.path);
     const text = serialized(file.content);
-    output.push({ path: file.path, text, sha256: await sha256(text) });
+    output.push({ path: file.path, text });
   }
   return output;
 }

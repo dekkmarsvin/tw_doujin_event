@@ -185,7 +185,7 @@ export function createOrganizerContent(dependencies: PortalDependencies, auth: A
   async function readAmendment(candidateId: string) {
     const stored = await repository.getOrganizerAmendment(candidateId);
     if (!stored) return null;
-    const baseline = await readOrganizerAmendmentBaseline(stored.baseline_json, stored.baseline_sha256);
+    const baseline = await readOrganizerAmendmentBaseline(stored.baseline_json);
     return { stored, baseline, changes: JSON.parse(stored.changes_json) as unknown[],
       settings: stored.settings_json ? JSON.parse(stored.settings_json) as OrganizerAmendmentSettings : null };
   }

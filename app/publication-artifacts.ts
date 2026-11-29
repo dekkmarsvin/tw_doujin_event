@@ -15,7 +15,6 @@ import { parseCircleIdentityGrouping } from "./circle-identity-registry.mjs";
 import { parseEventDataPin } from "./event-data-pin.mjs";
 import { assemblePublicationFiles, type PublicationBundleFile } from "./publication-bundle-assembler";
 import { PublicationFailure } from "./organizer-publication";
-import { sha256Hex } from "./portal-crypto";
 import { planOrganizerAmendment } from "./organizer-amendment.mjs";
 import type { OrganizerAmendmentBaseline } from "./organizer-amendment-baseline";
 import { assertBaselineProvenance } from "./organizer-baseline-adoption";
@@ -137,7 +136,6 @@ type PublicationArtifacts = {
 /** Pure approved input conversion; no catalog, clock, repository or network reads. */
 export async function buildApprovedPublicationArtifacts(source: ApprovedArtifactSource): Promise<PublicationArtifacts> {
   try {
-    if (await sha256Hex(source.snapshotJson) !== source.approvalHash) fail("核准 snapshot 的內容與 hash 不符。", "snapshot_mismatch");
     const snapshot = JSON.parse(source.snapshotJson) as Snapshot;
     if (!["organizer-submission-snapshot/3", "organizer-submission-snapshot/4", "organizer-submission-snapshot/5"].includes(snapshot.schema)) fail("此歷史 snapshot 缺少完整發布資料，請重新整理並送審。");
     const operation = snapshot.schema === "organizer-submission-snapshot/4" ? "AMEND" as const : "CREATE" as const;
@@ -153,7 +151,7 @@ export async function buildApprovedPublicationArtifacts(source: ApprovedArtifact
     let amendment: PublicationArtifacts["amendment"] = null;
     if (operation === "AMEND") {
       const approved = snapshot.amendment!;
-      if (typeof approved.baselineJson !== "string" || await sha256Hex(approved.baselineJson) !== approved.baselineSha256) fail("修正基準的核准 hash 不符。", "snapshot_mismatch");
+      if (typeof approved.baselineJson !== "string") fail("修正基準的核准內容無效。", "snapshot_mismatch");
       const baseline = JSON.parse(approved.baselineJson) as OrganizerAmendmentBaseline;
       // `/3` is pinned to an event data bucket version (#546); older baselines to Git commits and a pin.
       const gitPinned = baseline.schema !== "organizer-amendment-baseline/3";
@@ -191,7 +189,7 @@ export async function buildApprovedPublicationArtifacts(source: ApprovedArtifact
     const inputs: Array<{ path: string; content: unknown }> = [];
     const refs = new Map<string, Uint8Array>();
     for (const file of snapshot.references.files) {
-      if (refs.has(file.path) || await sha256Hex(file.content) !== file.sha256) fail("核准 reference 的 path 或 hash 不符。");
+      if (refs.has(file.path) || typeof file.content !== "string") fail("核准 reference 的 path 重複或內容無效。");
       refs.set(file.path, new TextEncoder().encode(file.content));
       inputs.push({ path: file.path, content: file.content });
     }
