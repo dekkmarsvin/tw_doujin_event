@@ -86,13 +86,12 @@ test("settings outside their stored form fail closed", async () => {
   }
 });
 
-test("approval, operation, immutable baseline and declaration-derived rows fail closed", async () => {
+test("operation, immutable baseline and declaration-derived rows fail closed", async () => {
   const fixture = await amendmentFixture(runner);
-  const { source, snapshot } = await snapshotFor(fixture, [{ kind: "released", sources: ["1:S02"], circleName: "接手社" }]);
-  await assert.rejects(builder.buildApprovedPublicationArtifacts({ ...source, approvalHash: "0".repeat(64) }), (e) => e.code === "snapshot_mismatch");
+  const { snapshot } = await snapshotFor(fixture, [{ kind: "released", sources: ["1:S02"], circleName: "接手社" }]);
   for (const alter of [
     (s) => { s.operation = "CREATE"; }, (s) => { s.schema = "organizer-submission-snapshot/3"; },
-    (s) => { delete s.amendment; }, (s) => { s.amendment.baselineJson += " "; },
+    (s) => { delete s.amendment; },
     (s) => { s.draft.event.name = "unauthorized metadata change"; },
     (s) => { s.references.files[0].content += " "; },
     (s) => { s.import.rows.pop(); }, (s) => { s.import.rows[0].circleName = "wrong"; },

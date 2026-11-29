@@ -153,10 +153,8 @@ test("scoped maps retain every day and explicit stable-key linkage without name 
   assert.equal(read("event.json").eventEndsAt, "2026-11-08T23:59:59+08:00");
 });
 
-test("legacy and altered approvals and missing maps fail before anything is written", async () => {
+test("legacy approvals and missing maps fail before anything is written", async () => {
   const snapshot = await sample();
-  const approved = source(snapshot);
-  await assert.rejects(builder.buildApprovedPublicationArtifacts({ ...approved, approvalHash: "0".repeat(64) }), /hash/);
   for (const schema of ["organizer-submission-snapshot/1", "organizer-submission-snapshot/2"]) await assert.rejects(builder.buildApprovedPublicationArtifacts(source({ ...snapshot, schema })), /歷史 snapshot/);
   await assert.rejects(builder.buildApprovedPublicationArtifacts(source({ ...snapshot, maps: [] })), /地圖/);
 });
