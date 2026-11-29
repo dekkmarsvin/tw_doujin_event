@@ -57,3 +57,4 @@
   .checklist { max-height: 300px; }
 }
 @media (max-width: 800px) { .panel { padding: 10px 12px; } }
+.pasteErrors { margin: 6px 0; padding-left: 20px; color: #a43e30; }
