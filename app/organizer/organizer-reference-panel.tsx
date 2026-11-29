@@ -50,10 +50,10 @@ export function OrganizerReferencePanel({ candidateId, expectedVersion, catalog:
   };
   return <div className={`${styles.subpanel} ${styles.referencePanel}`}>
     <h4>主辦與分類</h4>
-    <p>選擇主辦單位與其公布的分類目錄。主辦角色須恰好一個，分類目錄至少含一個分類；可先儲存草稿，送審前補齊。</p>
+    <p>選擇主辦單位與其公布的分類目錄。主辦角色須恰好一個，分類目錄至少含一個分類。</p>
     <fieldset disabled={!editable || pending}>
       <div data-organizer-field="references.organizerAssignments">
-      <h4>主辦單位<RequiredMark review /></h4>
+      <h4>主辦單位<RequiredMark /></h4>
       {value.organizerAssignments.map((assignment, index) => <div className={`${styles.row} ${styles.fieldRow}`} key={index}>
         <label>單位 {index + 1}<select aria-label={`主辦單位 ${index + 1}`} required value={assignment.organizerId} onChange={(event) => updateAssignments(value.organizerAssignments.map((item, position) => position === index ? { ...item, organizerId: event.target.value } : item))}>
           <option value="">請選擇單位</option>{catalog.organizers.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}
@@ -69,7 +69,7 @@ export function OrganizerReferencePanel({ candidateId, expectedVersion, catalog:
       </div>
       <FieldIssue target="references.organizerAssignments" />
       </div>
-      <GuidedField target="references.categoryCatalog" required="review">主辦分類目錄<select aria-label="主辦分類目錄" value={value.categoryCatalog ? `${value.categoryCatalog.id}/${value.categoryCatalog.revision}` : ""} onChange={(event) => {
+      <GuidedField target="references.categoryCatalog" required={true}>主辦分類目錄<select aria-label="主辦分類目錄" value={value.categoryCatalog ? `${value.categoryCatalog.id}/${value.categoryCatalog.revision}` : ""} onChange={(event) => {
         const selected = availableCatalogs.find((item) => `${item.id}/${item.revision}` === event.target.value);
         onChange({ ...value, categoryCatalog: selected ? { id: selected.id, organizerId: selected.organizerId, revision: selected.revision } : null });
       }}><option value="">請選擇分類目錄</option>{availableCatalogs.map((item) => <option value={`${item.id}/${item.revision}`} key={`${item.id}/${item.revision}`}>{item.name}（{item.categories.length} 個分類）</option>)}</select></GuidedField>

@@ -254,7 +254,14 @@ export type OrganizerMapSummary = {
   boothCodes?: string[] | null;
 };
 
-export type OrganizerMapLocation = { candidateId: string; mapId: string; code: string; nonce: number };
+export type OrganizerMapLocation = {
+  candidateId: string;
+  mapId?: string;
+  periodKey?: string;
+  venueSpaceId?: string;
+  code?: string;
+  nonce: number;
+};
 
 export type OrganizerMapDetail = OrganizerMapSummary & { layout: EventMapLayout; authoring?: MapAuthoringState };
 

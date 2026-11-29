@@ -185,3 +185,40 @@ test("the 檢查與發布 row shows passing the check and each later stage befor
   assert.equal(label("failed"), "需要處理");
   assert.equal(label("published"), "已完成");
 });
+
+test("each step in the top progress bar states concrete readiness or what blocks it", () => {
+  const emptyReadiness = evaluateOrganizerWorkspaceReadiness({
+    draft: empty,
+    importedRows: 0,
+    maps: [],
+    currentVersion: 1,
+    lastValidatedVersion: null,
+    status: "draft",
+  });
+  const emptyDetail = { event: { status: "draft", operation: "CREATE" }, draft: empty, import: null, workspace: { readiness: emptyReadiness } };
+  assert.equal(organizerSectionStateLabel(emptyDetail, emptyReadiness.sections.find((s) => s.id === "event")), "缺 3 項");
+  assert.equal(organizerSectionStateLabel(emptyDetail, emptyReadiness.sections.find((s) => s.id === "venue")), "尚未選擇場地");
+  assert.equal(organizerSectionStateLabel(emptyDetail, emptyReadiness.sections.find((s) => s.id === "import")), "需先填活動與場地");
+
+  const twoDays = {
+    ...base,
+    event: { ...base.event, days: [{ id: "1", label: "第一日", date: "2026-11-07" }, { id: "2", label: "第二日", date: "2026-11-08" }] },
+  };
+  const partialMaps = evaluateOrganizerWorkspaceReadiness({
+    draft: twoDays,
+    importedRows: 12,
+    maps: [{ periodKey: "1", venueSpaceId: "hall-a" }],
+    currentVersion: 3,
+    lastValidatedVersion: null,
+    status: "draft",
+  });
+  const partialDetail = {
+    event: { status: "draft", operation: "CREATE" },
+    draft: twoDays,
+    import: { rows: Array.from({ length: 12 }, () => ({})) },
+    workspace: { readiness: partialMaps },
+  };
+  assert.equal(organizerSectionStateLabel(partialDetail, partialMaps.sections.find((s) => s.id === "import")), "已完成（12 筆）");
+  assert.equal(organizerSectionStateLabel(partialDetail, partialMaps.sections.find((s) => s.id === "map")), "已建 1/2 張");
+  assert.equal(organizerSectionStateLabel(partialDetail, partialMaps.sections.find((s) => s.id === "review")), "差 1 張地圖");
+});

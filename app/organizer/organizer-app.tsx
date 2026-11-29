@@ -17,13 +17,14 @@ import { ImportPanel } from "./organizer-import-panel";
 import { DraftForm } from "./organizer-draft-form";
 import { MembersPanel } from "./organizer-members-panel";
 import { PortalError, readSession, signOut, verifyLoginToken, type PortalSession } from "../circle-editor-client";
-import { createOrganizerEvent, completeOrganizerOnboarding, listOrganizerEvents, readOrganizerEvent, saveOrganizerWorkspacePreference, startOrganizerAmendment, type OrganizerEventDetail, type OrganizerEventSummary, type OrganizerMapLocation } from "../organizer-client";
+import { createOrganizerEvent, listOrganizerEvents, readOrganizerEvent, saveOrganizerWorkspacePreference, startOrganizerAmendment, type OrganizerEventDetail, type OrganizerEventSummary, type OrganizerMapLocation } from "../organizer-client";
 import { type OrganizerVenueCatalog } from "../organizer-venue-catalog";
 
 import { type OrganizerReferenceCatalog, validateOrganizerReferences } from "../organizer-reference-catalog";
 import { organizerIssueTarget, RequiredMark, type FieldRequest } from "./organizer-field-guidance";
-import { type OrganizerEventDraft } from "../organizer-event";
-import { ORGANIZER_GUIDED_TASKS, ORGANIZER_WORKSPACE_SECTIONS, type OrganizerGuidedTask, type OrganizerWorkspaceSection } from "../organizer-workspace";
+import { validateOrganizerEventDraft, type OrganizerEventDraft } from "../organizer-event";
+import { ORGANIZER_WORKSPACE_SECTIONS, type OrganizerWorkspaceSection } from "../organizer-workspace";
+import { validateOrganizerVenueCatalogAssignments } from "../organizer-venue-catalog";
 
 import { useSessionExpiry } from "../circle-portal/session-status";
 import { AccountNotificationSettings } from "../account-notification-settings";
@@ -36,7 +37,7 @@ import { UiIcon } from "../ui-icons";
 import { useModalFocus } from "../use-modal-focus";
 import styles from "./organizer.module.css";
 
-import { GUIDED_LABEL, IDLE, STATUS_LABEL, message, organizerGuidedDraftIssues, organizerIssueMessage, organizerSectionLabel, organizerSectionStateLabel, takeLoginToken, useDesktopViewport, type Notice, type PendingNavigation } from "./organizer-shared";
+import { IDLE, STATUS_LABEL, message, organizerIssueMessage, organizerSectionLabel, organizerSectionStateLabel, takeLoginToken, useDesktopViewport, type Notice, type PendingNavigation } from "./organizer-shared";
 
 export default function OrganizerApp() {
   const [headerEvent, setHeaderEvent] = useState<OrganizerEventSummary>();
@@ -166,9 +167,8 @@ function OrganizerWorkspace({ session, eventSlot, onEvent }: { onEvent: (event: 
   useEffect(() => { currentSelection.current = selectedId; }, [selectedId]);
   const [detail, setDetail] = useState<OrganizerEventDetail | null>(null);
   const [fieldRequest, setFieldRequest] = useState<FieldRequest | null>(null);
+  const [mapLocation, setMapLocation] = useState<OrganizerMapLocation | null>(null);
   const [section, setSection] = useState<OrganizerWorkspaceSection>("event");
-  const [guidedTask, setGuidedTask] = useState<OrganizerGuidedTask>("identity_source");
-  const [showAllTasks, setShowAllTasks] = useState(false);
   // Collapsed, the list gives its width to the workspace. Wide editing surfaces
   // -- the map above all -- are what that width is for.
   const [eventListOpen, setEventListOpen] = useState(true);
@@ -184,19 +184,14 @@ function OrganizerWorkspace({ session, eventSlot, onEvent }: { onEvent: (event: 
   const setDirty = useCallback((value: boolean) => { dirty.current = value; }, []);
   const [pendingNavigation, setPendingNavigation] = useState<PendingNavigation | null>(null);
   const [notice, setNotice] = useState<Notice>(IDLE);
-  // The activity whose basic settings were just finished, until the reader
-  // moves or acts. Kept here because moving is decided here.
-  const [handoff, setHandoff] = useState<string | null>(null);
   const [startingAmendment, setStartingAmendment] = useState(false);
   const [navigationSaving, setNavigationSaving] = useState(false);
   const [navigationSaveRefused, setNavigationSaveRefused] = useState(false);
+  const [canSaveNavigation, setCanSaveNavigation] = useState(false);
   const draftSave = useRef<(() => Promise<boolean>) | null>(null);
-  // Mirrored in state so the open dialog follows a panel that gains or drops
-  // its save, e.g. an import that finishes while the dialog is up.
-  const [draftSaveAvailable, setDraftSaveAvailable] = useState(false);
-  const onDraftSaveReady = useCallback((save: (() => Promise<boolean>) | null) => {
+  const handleDraftSaveReady = useCallback((save: (() => Promise<boolean>) | null) => {
     draftSave.current = save;
-    setDraftSaveAvailable(save !== null);
+    setCanSaveNavigation(save !== null);
   }, []);
   const navigationDialog = useRef<HTMLElement | null>(null);
   const selectionInitialized = useRef(false);
@@ -224,33 +219,19 @@ function OrganizerWorkspace({ session, eventSlot, onEvent }: { onEvent: (event: 
   const reloadDetail = useCallback(async (
     candidateId: string,
     isCurrent: () => boolean = () => true,
-    location: "restore" | "keep" | "suggested" = "restore",
+    location: "restore" | "keep" = "restore",
   ) => {
     const next = await readOrganizerEvent(candidateId);
     if (!isCurrent()) return null;
     setDetail(next);
-    // Resume navigation only when opening an activity. A save refresh may
-    // arrive after the user has moved to another section; its older workspace
-    // preference must not move them back or close the all-tasks view.
     if (location === "restore") {
       const fromLetter = entry.get("candidate") === candidateId && entry.get("section") === "review";
       setSection(fromLetter ? "review" : next.workspace.resume.section);
-      setGuidedTask(next.workspace.resume.guidedTask);
-      setShowAllTasks(fromLetter);
-    }
-    // Finishing the basic settings opens the binder on the work that comes
-    // next. Set in the same pass as the detail, so the binder's first frame is
-    // already that section rather than the form just completed.
-    if (location === "suggested") {
-      setSection(next.workspace.readiness.suggestedNextSection);
-      setShowAllTasks(false);
     }
     return next;
   }, [entry]);
   useEffect(() => { queueMicrotask(() => { void reloadList().catch((error) => setNotice({ kind: "error", message: message(error) })); }); }, [reloadList]);
   useEffect(() => {
-    // Validate a remembered selection against the list before reading it. A
-    // response from an activity we have since left must not replace this one.
     if (!listLoaded) return;
     let active = true;
     queueMicrotask(() => {
@@ -269,21 +250,10 @@ function OrganizerWorkspace({ session, eventSlot, onEvent }: { onEvent: (event: 
     } catch { /* Remembering the selection is optional; keep the workspace usable. */ }
   }, [selectedId, resumeKey]);
 
-  /* The two reads answer different questions and neither needs the other's
-   * result, so they go out together: a save waits for this whole refresh
-   * before it stops reporting itself as busy, and chaining them put a needless
-   * round trip inside that wait. A selection the list no longer carries is
-   * still corrected, because reloadList's own update re-runs the detail
-   * effect. */
   const refresh = useCallback(async () => {
     const list = reloadList();
-    // A panel's action can answer after the reader has opened another
-    // activity -- the check in 檢查與發布 starts by itself on entry -- and that
-    // answer must not put the activity they left back on screen.
     const candidateId = selectedId;
     await Promise.all([list, candidateId ? reloadDetail(candidateId, () => currentSelection.current === candidateId, "keep").catch(async (error) => {
-      // Removing one's own owner grant may make this detail unavailable.
-      // The refreshed list already selects an accessible activity or clears it.
       if (error instanceof PortalError && error.status === 404
         && !(await list).some((event) => event.id === candidateId)) return;
       throw error;
@@ -292,38 +262,17 @@ function OrganizerWorkspace({ session, eventSlot, onEvent }: { onEvent: (event: 
 
   const persistLocation = useCallback(async (
     candidateId: string,
-    nextTask: OrganizerGuidedTask,
     nextSection: OrganizerWorkspaceSection,
+    guidedTask = detail?.workspace.resume.guidedTask ?? "identity_source",
   ) => {
-    await saveOrganizerWorkspacePreference(candidateId, { guidedTask: nextTask, lastSection: nextSection });
-  }, []);
-
-  /* The button that finished onboarding unmounts with the guided station, so
-   * its own result has nowhere to stand. The binder opens on the suggested
-   * section instead, with one line there saying what happened and where the
-   * rest of the work now lives. That section is also remembered, so the next
-   * visit resumes at it rather than at the first of the three finished forms.
-   *
-   * Completing is a new action, so it clears the workspace notice as it starts,
-   * as advancing a guided step does: a failed preference save from an earlier
-   * step would otherwise stay above the handoff, failure and success on one
-   * screen describing different moments. */
-  const completeOnboarding = useCallback(async (candidateId: string, version: number) => {
-    setNotice(IDLE);
-    await completeOrganizerOnboarding(candidateId, version);
-    setHandoff(candidateId);
-    const [, next] = await Promise.all([reloadList(), reloadDetail(candidateId, undefined, "suggested")]);
-    if (!next) return;
-    void persistLocation(candidateId, next.workspace.resume.guidedTask, next.workspace.readiness.suggestedNextSection)
-      .catch((error) => setNotice({ kind: "error", message: message(error) }));
-  }, [persistLocation, reloadDetail, reloadList]);
+    await saveOrganizerWorkspacePreference(candidateId, { guidedTask, lastSection: nextSection });
+  }, [detail]);
 
   const finishNavigation = (request: PendingNavigation) => {
     setNotice(IDLE);
-    setHandoff(null);
     setPendingNavigation(null);
     setDirty(false);
-    onDraftSaveReady(null);
+    handleDraftSaveReady(null);
     request.run();
   };
   const requestNavigation = (description: string, run: () => void) => {
@@ -335,15 +284,9 @@ function OrganizerWorkspace({ session, eventSlot, onEvent }: { onEvent: (event: 
   const saveAndNavigate = async () => {
     if (!pendingNavigation || !draftSave.current) return;
     const request = pendingNavigation;
-    // The dialog stays up for the whole save; without a busy state its buttons
-    // read as unpressed for the couple of seconds the write and the two reads
-    // behind it take, and a second press would save the same draft twice.
     setNavigationSaving(true);
     setNavigationSaveRefused(false);
     try {
-      // A refused save leaves the dialog covering the panel that says why,
-      // so pressing 儲存並切換 read as nothing happening at all. The reason
-      // lives behind this dialog; the press at least admits it was refused.
       if (await draftSave.current()) finishNavigation(request);
       else setNavigationSaveRefused(true);
     } finally {
@@ -360,7 +303,7 @@ function OrganizerWorkspace({ session, eventSlot, onEvent }: { onEvent: (event: 
 
   const chooseSection = (nextSection: OrganizerWorkspaceSection, target?: string) => {
     if (!detail) return;
-    if (nextSection === section && target && (detail.workspace.mode !== "guided" || showAllTasks)) {
+    if (nextSection === section && target && surface === "data") {
       setFieldRequest({ candidateId: detail.event.id, section: nextSection, target });
       return;
     }
@@ -368,27 +311,21 @@ function OrganizerWorkspace({ session, eventSlot, onEvent }: { onEvent: (event: 
       setSurface("data");
       setFieldRequest(target ? { candidateId: detail.event.id, section: nextSection, target } : null);
       setSection(nextSection);
-      if (detail.workspace.mode === "guided") setShowAllTasks(true);
-      void persistLocation(detail.event.id, guidedTask, nextSection)
+      void persistLocation(detail.event.id, nextSection)
         .catch((error) => setNotice({ kind: "error", message: message(error) }));
     });
   };
 
-  const chooseGuidedTask = (nextTask: OrganizerGuidedTask) => {
+  const chooseMapLocation = (location: OrganizerMapLocation) => {
     if (!detail) return;
-    requestNavigation("切換步驟", () => {
-      setGuidedTask(nextTask);
-      void persistLocation(detail.event.id, nextTask, section)
+    requestNavigation(section === "map" ? "切換地圖" : "切換項目", () => {
+      setSurface("data");
+      setFieldRequest(null);
+      setMapLocation(location);
+      setSection("map");
+      void persistLocation(detail.event.id, "map")
         .catch((error) => setNotice({ kind: "error", message: message(error) }));
     });
-  };
-  const advanceGuidedTask = (nextTask: OrganizerGuidedTask) => {
-    if (!detail) return;
-    setNotice(IDLE);
-    setDirty(false);
-    setGuidedTask(nextTask);
-    void persistLocation(detail.event.id, nextTask, section)
-      .catch((error) => setNotice({ kind: "error", message: message(error) }));
   };
 
   if (applicationsOpen) return <main className={styles.applicationMain}>
@@ -468,7 +405,7 @@ function OrganizerWorkspace({ session, eventSlot, onEvent }: { onEvent: (event: 
       {notice.kind !== "idle" && <p role="status" className={notice.kind === "error" ? styles.error : styles.notice}>{notice.message}</p>}
       {detail && <OrganizerWorkspaceHeader detail={detail} pendingClaims={pendingClaims}
         current={surface === "members" || surface === "circles" ? surface
-          : surface === "data" && section === "review" && (detail.workspace.mode !== "guided" || showAllTasks) ? "review" : null}
+          : surface === "data" && section === "review" ? "review" : null}
         onOpen={(target) => {
           if (target === "review") chooseSection("review");
           else requestNavigation(target === "circles" ? "開啟社團管理" : "開啟成員與權限", () => setSurface(target));
@@ -478,7 +415,6 @@ function OrganizerWorkspace({ session, eventSlot, onEvent }: { onEvent: (event: 
         <button type="button" disabled={startingAmendment} onClick={() => {
           setStartingAmendment(true); setNotice({ kind: "busy", message: "正在核對已發布版本…" });
           void startOrganizerAmendment(detail.event.id, detail.event.version).then(async (result) => {
-            // Select the created candidate even if remembering its initial tab fails.
             await saveOrganizerWorkspacePreference(result.candidateId, { lastSection: "import", guidedTask: "identity_source" }).catch(() => {});
             await reloadList();
             requestNavigation("開啟已建立的修正候選", () => setSelectedId(result.candidateId));
@@ -486,10 +422,6 @@ function OrganizerWorkspace({ session, eventSlot, onEvent }: { onEvent: (event: 
           }).catch((error) => setNotice({ kind: "error", message: message(error) })).finally(() => setStartingAmendment(false));
         }}>{startingAmendment ? "核對中…" : "開始修正已發布活動"}</button>
       </div>}
-      {/* An empty list used to be told to open something from a list that has
-          nothing in it. The line now names the one thing that can be done from
-          here, and for someone who cannot create activities that is waiting
-          for an invitation, not pressing a button they do not have (#225). */}
       {!detail && selectedId ? <div className={styles.empty}><p role="status">載入活動…</p></div> : !detail ? <div className={styles.empty}>
         <h2>{events.length === 0 ? "還沒有活動" : "選擇活動"}</h2>
         <p>{events.length > 0 ? "從左側開啟活動，開始準備送審資料。"
@@ -506,41 +438,29 @@ function OrganizerWorkspace({ session, eventSlot, onEvent }: { onEvent: (event: 
           session={session}
           detail={detail}
           section={section}
-          guidedTask={guidedTask}
-          showAllTasks={showAllTasks}
           onSection={chooseSection}
+          mapLocation={mapLocation?.candidateId === detail.event.id ? mapLocation : null}
+          onLocateMap={chooseMapLocation}
           fieldRequest={fieldRequest?.candidateId === detail.event.id ? fieldRequest : null}
-          onGuidedTask={chooseGuidedTask}
-          onGuidedTaskSaved={advanceGuidedTask}
-          onShowAll={() => requestNavigation("查看全部項目", () => setShowAllTasks(true))}
-          onReturnToGuide={() => requestNavigation("回到基本設定", () => setShowAllTasks(false))}
-          onLeave={() => { setNotice(IDLE); setDirty(false); setSelectedId(null); }}
-          onCompleteOnboarding={(version) => completeOnboarding(detail.event.id, version)}
-          handoff={handoff === detail.event.id}
-          onHandoffDone={() => setHandoff(null)}
           onChanged={refresh}
           onDirtyChange={setDirty}
-          onDraftSaveReady={onDraftSaveReady}
-          persistLocation={persistLocation}
+          onDraftSaveReady={handleDraftSaveReady}
         />}
       {pendingNavigation && <div className={styles.dialogBackdrop}>
         <section ref={navigationDialog} className={styles.navigationDialog} role="dialog" aria-modal="true" aria-labelledby="unsaved-title" aria-describedby="unsaved-description" tabIndex={-1}>
           <h3 id="unsaved-title">尚有未儲存變更</h3>
-          {/* Only an unfinished import offers no save here: it is written by its
-              own final step, so a save button would always be refused. 取消 then
-              comes first, so the focused button keeps the file instead of discarding it. */}
-          <p id="unsaved-description">{draftSaveAvailable
+          <p id="unsaved-description">{canSaveNavigation
             ? `要先儲存目前的修改，再${pendingNavigation.description}嗎？`
-            : "名單還沒匯入。要保留，請按「取消」回到第 3 步完成匯入；不需要就按「放棄」。"}</p>
-          {draftSaveAvailable ? <div className={styles.dialogActions}>
+            : `目前的內容尚未完成，無法直接儲存。若繼續${pendingNavigation.description}，將會放棄未完成的內容。`}</p>
+          {canSaveNavigation ? <div className={styles.dialogActions}>
             <button type="button" disabled={navigationSaving} onClick={() => { void saveAndNavigate(); }}>{navigationSaving ? "儲存中…" : "儲存並切換"}</button>
-            <button type="button" className={styles.secondary} disabled={navigationSaving} onClick={() => finishNavigation(pendingNavigation)}>放棄</button>
+            <button type="button" className={styles.secondary} disabled={navigationSaving} onClick={() => finishNavigation(pendingNavigation)}>放棄變更</button>
             <button type="button" className={styles.ghost} disabled={navigationSaving} onClick={() => setPendingNavigation(null)}>取消</button>
           </div> : <div className={styles.dialogActions}>
-            <button type="button" className={styles.secondary} onClick={() => setPendingNavigation(null)}>取消</button>
-            <button type="button" className={styles.ghost} onClick={() => finishNavigation(pendingNavigation)}>放棄</button>
+            <button type="button" disabled={navigationSaving} onClick={() => setPendingNavigation(null)}>取消</button>
+            <button type="button" className={styles.secondary} disabled={navigationSaving} onClick={() => finishNavigation(pendingNavigation)}>放棄並切換</button>
           </div>}
-          {navigationSaveRefused && <p role="alert" className={styles.error}>沒有儲存成功。請按「取消」回到表單，照上面列出的說明處理後再試一次。</p>}
+          {navigationSaveRefused && <p role="alert" className={styles.error}>目前表單有尚未完成的欄位，無法儲存。請按「取消」回到畫面處理，或按「放棄變更」直接切換。</p>}
         </section>
       </div>}
     </section>
@@ -548,179 +468,67 @@ function OrganizerWorkspace({ session, eventSlot, onEvent }: { onEvent: (event: 
 }
 
 function WorkspaceSurface({
-  session, detail, section, guidedTask, showAllTasks, onSection, onGuidedTask, onGuidedTaskSaved, fieldRequest,
-  onShowAll, onReturnToGuide, onLeave, onCompleteOnboarding, handoff, onHandoffDone, onChanged, onDirtyChange, onDraftSaveReady, persistLocation,
+  session, detail, section, onSection, mapLocation, onLocateMap, fieldRequest, onChanged, onDirtyChange, onDraftSaveReady,
 }: {
   session: PortalSession;
   detail: OrganizerEventDetail;
   section: OrganizerWorkspaceSection;
-  guidedTask: OrganizerGuidedTask;
-  showAllTasks: boolean;
   fieldRequest: FieldRequest | null;
+  mapLocation: OrganizerMapLocation | null;
   onSection: (section: OrganizerWorkspaceSection, target?: string) => void;
-  onGuidedTask: (task: OrganizerGuidedTask) => void;
-  onGuidedTaskSaved: (task: OrganizerGuidedTask) => void;
-  onShowAll: () => void;
-  onReturnToGuide: () => void;
-  onLeave: () => void;
-  onCompleteOnboarding: (version: number) => Promise<void>;
-  /** The basic settings were just finished and the reader has not moved yet. */
-  handoff: boolean;
-  onHandoffDone: () => void;
+  onLocateMap: (location: OrganizerMapLocation) => void;
   onChanged: () => Promise<void>;
   onDirtyChange: (dirty: boolean) => void;
   onDraftSaveReady: (save: (() => Promise<boolean>) | null) => void;
-  persistLocation: (candidateId: string, task: OrganizerGuidedTask, section: OrganizerWorkspaceSection) => Promise<void>;
 }) {
-  const guided = detail.workspace.mode === "guided" && !showAllTasks;
-  const wideRoster = section === "import" && detail.event.operation !== "AMEND";
   const [liveDraft, setLiveDraft] = useState(detail.draft);
   const [liveReferences, setLiveReferences] = useState(detail.referenceCatalog);
   const [liveVenueCatalog, setLiveVenueCatalog] = useState(detail.venueCatalog);
-  const [mapLocation, setMapLocation] = useState<OrganizerMapLocation | null>(null);
   const [liveDirty, setLiveDirty] = useState(false);
   const activeLiveSection = section === "venue" ? "venue" : section === "event" ? "event" : undefined;
-  return <>
-    {!guided && wideRoster && <div className={styles.workspaceHead}><RosterNavigation detail={detail} current={section} onSection={onSection} /></div>}
-    {guided ? <div className={styles.guidedOnly}>
-      <GuidedTaskStation
+
+  return <div className={styles.workspaceSingle}>
+    <OrganizerProgressHeader
+      detail={detail}
+      current={section}
+      onSection={onSection}
+      onLocateMap={(periodKey, venueSpaceId) => onLocateMap({ candidateId: detail.event.id, periodKey, venueSpaceId, nonce: Date.now() })}
+      liveDraft={liveDraft}
+      liveReferences={liveReferences}
+      liveVenueCatalog={liveVenueCatalog}
+      liveDirty={liveDirty}
+      liveSection={activeLiveSection}
+    />
+    <div className={styles.workspaceMain}>
+      <StepContent
+        key={`${detail.event.id}:${section}${["event", "venue", "map"].includes(section) || (section === "import" && detail.event.operation !== "AMEND") ? "" : `:${detail.event.version}`}`}
+        session={session}
         detail={detail}
-        task={guidedTask}
-        onTask={onGuidedTask}
-        onTaskSaved={onGuidedTaskSaved}
-        onShowAll={onShowAll}
-        onLeave={onLeave}
-        onComplete={onCompleteOnboarding}
+        section={section}
+        fieldRequest={fieldRequest?.section === section ? fieldRequest : null}
+        onSection={onSection}
+        mapLocation={mapLocation}
+        onLocate={onLocateMap}
         onChanged={onChanged}
         onDirtyChange={onDirtyChange}
         onDraftSaveReady={onDraftSaveReady}
-        onLiveDraftStateChange={(nextDraft, dirty, catalog, references) => { setLiveReferences(references); setLiveDraft(nextDraft); setLiveVenueCatalog(catalog); setLiveDirty(dirty); }}
-        persistLocation={persistLocation}
+        onDraftStateChange={(nextDraft, dirty, catalog, references) => { setLiveReferences(references); setLiveDraft(nextDraft); setLiveVenueCatalog(catalog); setLiveDirty(dirty); }}
       />
-    </div> : <>
-      {detail.workspace.mode === "guided" && <div className={styles.guideBanner}>
-        <div><strong>你正在查看全部項目</strong><p>下次登入仍會回到上次的基本設定步驟。</p></div>
-        <button type="button" className={styles.secondary} onClick={onReturnToGuide}>回到基本設定</button>
-      </div>}
-      <div className={wideRoster ? styles.workspaceRoster : styles.workspaceGrid}>
-        {/* The wrapper is always here, so the panel keeps its place in the tree
-            when the handoff line comes and goes. Any control pressed in the
-            panel is a new action, and the line describes the one before it. */}
-        <div
-          className={styles.workspaceMain}
-          onChangeCapture={handoff ? onHandoffDone : undefined}
-          onClickCapture={handoff ? (event) => { if ((event.target as Element).closest("button, a, input, select, textarea, summary")) onHandoffDone(); } : undefined}
-        >
-          {handoff && <OnboardingHandoff detail={detail} section={section} />}
-          {/* Editable panels keep their action feedback across their own saves.
-              檢查與發布 still resets when the candidate version changes. */}
-          <StepContent
-            key={`${detail.event.id}:${section}${["event", "venue", "map"].includes(section) || (section === "import" && detail.event.operation !== "AMEND") ? "" : `:${detail.event.version}`}`}
-            session={session}
-            detail={detail}
-            section={section}
-            fieldRequest={fieldRequest?.section === section ? fieldRequest : null}
-            onSection={onSection}
-            mapLocation={mapLocation?.candidateId === detail.event.id ? mapLocation : null}
-            onLocate={location => { setMapLocation(location); onSection("map"); }}
-            onChanged={onChanged}
-            onDirtyChange={onDirtyChange}
-            onDraftSaveReady={onDraftSaveReady}
-            onDraftStateChange={(nextDraft, dirty, catalog, references) => { setLiveReferences(references); setLiveDraft(nextDraft); setLiveVenueCatalog(catalog); setLiveDirty(dirty); }}
-          />
-        </div>
-        {!wideRoster && <ReadinessRail detail={detail} current={section} onSection={onSection} liveDraft={liveDraft} liveReferences={liveReferences} liveVenueCatalog={liveVenueCatalog} liveDirty={liveDirty} liveSection={activeLiveSection} />}
-      </div>
-    </>}
-  </>;
-}
-
-/** The one moment the navigation changes shape: three numbered steps give way
- * to the five sections in 準備進度. Said once, on the section the reader was
- * brought to, and gone as soon as they move or act. The button that led here
- * has just unmounted, so focus comes here: a keyboard reader is not dropped to
- * the top of the document, and a reader who scrolled down to press it sees
- * this line rather than the middle of the next panel. */
-function OnboardingHandoff({ detail, section }: { detail: OrganizerEventDetail; section: OrganizerWorkspaceSection }) {
-  const line = useRef<HTMLDivElement | null>(null);
-  useEffect(() => { line.current?.focus(); }, []);
-  return <div ref={line} tabIndex={-1} role="status" className={styles.handoff}>
-    <strong>基本設定完成</strong>
-    <p>{section === "import"
-      ? "接下來匯入攤位名單。其餘項目從右上「準備進度」進入。"
-      : `接下來處理「${organizerSectionLabel(detail, section)}」。其餘項目從右側「準備進度」進入。`}</p>
+    </div>
   </div>;
 }
 
-function GuidedTaskStation({
-  detail, task, onTask, onTaskSaved, onShowAll, onLeave, onComplete, onChanged, onDirtyChange, onDraftSaveReady, onLiveDraftStateChange, persistLocation,
-}: {
+function OrganizerProgressHeader({ detail, current, onSection, onLocateMap, liveDraft, liveReferences, liveVenueCatalog, liveDirty = false, liveSection }: {
   detail: OrganizerEventDetail;
-  task: OrganizerGuidedTask;
-  onTask: (task: OrganizerGuidedTask) => void;
-  onTaskSaved: (task: OrganizerGuidedTask) => void;
-  onShowAll: () => void;
-  onLeave: () => void;
-  onComplete: (version: number) => Promise<void>;
-  onChanged: () => Promise<void>;
-  onDirtyChange: (dirty: boolean) => void;
-  onDraftSaveReady: (save: (() => Promise<boolean>) | null) => void;
-  onLiveDraftStateChange: (draft: OrganizerEventDraft, dirty: boolean, catalog: OrganizerVenueCatalog, references: OrganizerReferenceCatalog) => void;
-  persistLocation: (candidateId: string, task: OrganizerGuidedTask, section: OrganizerWorkspaceSection) => Promise<void>;
+  current: OrganizerWorkspaceSection;
+  onSection: (section: OrganizerWorkspaceSection, target?: string) => void;
+  onLocateMap: (periodKey: string, venueSpaceId: string) => void;
+  liveDraft?: OrganizerEventDraft;
+  liveReferences?: OrganizerReferenceCatalog;
+  liveVenueCatalog?: OrganizerVenueCatalog;
+  liveDirty?: boolean;
+  liveSection?: "event" | "venue";
 }) {
-  /* The station keeps only the dirty flag now that progress is counted from
-   * the stored draft: the live draft still travels up, because the rail the
-   * reader sees after onboarding is built from it. */
-  const [liveDirty, setLiveDirty] = useState(false);
-  const taskIndex = ORGANIZER_GUIDED_TASKS.indexOf(task);
-  const completed = ORGANIZER_GUIDED_TASKS.filter((item) => organizerGuidedDraftIssues(detail.draft, item, detail.venueCatalog).length === 0).length;
-  const nextTask = ORGANIZER_GUIDED_TASKS[taskIndex + 1] ?? null;
-  const section = task === "venue" ? "venue" : "event";
-
-  const afterPrimarySave = async (version: number) => {
-    if (nextTask) {
-      await persistLocation(detail.event.id, nextTask, section);
-      onTaskSaved(nextTask);
-      return;
-    }
-    // The button stays busy through all of this, and a failure is reported
-    // beside it by the form; success is the binder opening on the next section.
-    await onComplete(version);
-  };
-
-  return <section className={styles.guidedStation}>
-    <div className={styles.guidedHead}>
-      <div><h3>先完成基本設定</h3><p>這三項填完，就能開始匯入攤位、製作地圖與送審。</p></div>
-      <div className={styles.progressText}><strong>已完成 {completed}/3</strong><progress max={3} value={completed} aria-label={`已完成 ${completed} 個，共 3 個基本設定步驟`} /></div>
-    </div>
-    <ol className={styles.guidedSteps} aria-label="基本設定步驟">
-      {ORGANIZER_GUIDED_TASKS.map((item, index) => {
-        const done = organizerGuidedDraftIssues(detail.draft, item, detail.venueCatalog).length === 0;
-        const state = liveDirty && item === task ? "尚未儲存" : done ? "已完成" : item === task ? "目前步驟" : "尚未完成";
-        return <li key={item}><button type="button" aria-current={item === task ? "step" : undefined} onClick={() => onTask(item)}>
-          <span>{index + 1}</span><span>{GUIDED_LABEL[item]}<small>{state}</small></span>
-        </button></li>;
-      })}
-    </ol>
-    <DraftForm
-      key={task}
-      detail={detail}
-      section={section}
-      guidedTask={task}
-      saveLabel={nextTask ? "儲存並繼續" : "完成基本設定"}
-      secondarySaveLabel="儲存並離開"
-      onSaved={afterPrimarySave}
-      onSecondarySaved={async () => { await persistLocation(detail.event.id, task, section); onLeave(); }}
-      onChanged={onChanged}
-      onDirtyChange={onDirtyChange}
-      onSaveReady={onDraftSaveReady}
-      onDraftStateChange={(nextDraft, dirty, catalog, references) => { setLiveDirty(dirty); onLiveDraftStateChange(nextDraft, dirty, catalog, references); }}
-    />
-    <div className={styles.exploreRow}><button type="button" className={styles.textButton} onClick={onShowAll}>查看全部項目</button><span>可以先看後面的項目，不會影響目前進度。</span></div>
-  </section>;
-}
-
-function RosterNavigation({ detail, current, onSection }: { detail: OrganizerEventDetail; current: OrganizerWorkspaceSection; onSection: (section: OrganizerWorkspaceSection, target?: string) => void }) {
   const menu = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
     const close = (event: PointerEvent) => { if (menu.current && !menu.current.contains(event.target as Node)) menu.current.open = false; };
@@ -733,89 +541,88 @@ function RosterNavigation({ detail, current, onSection }: { detail: OrganizerEve
     document.addEventListener("keydown", escape);
     return () => { document.removeEventListener("pointerdown", close); document.removeEventListener("keydown", escape); };
   }, []);
-  const { completed, total, suggestedNextSection } = detail.workspace.readiness;
-  /* The table takes the rail's column, so the one step that matters most here
-   * -- leaving a finished roster for the map -- stands beside the heading
-   * instead of inside the menu. Unsaved roster edits go through the same
-   * save-or-discard prompt as any other move. */
-  return <div className={styles.rosterProgress}>
-    <details ref={menu} className={styles.rosterNavigation}><summary>準備進度 {completed}/{total}</summary>
-      <ReadinessRail detail={detail} current={current} showNextAction={false} onSection={(section, target) => { if (menu.current) menu.current.open = false; onSection(section, target); }} />
-    </details>
-    {suggestedNextSection !== current && <button type="button" onClick={() => onSection(suggestedNextSection)}>下一步：{organizerSectionLabel(detail, suggestedNextSection)}</button>}
-  </div>;
-}
 
-function ReadinessRail({ detail, current, onSection, compact = false, showNextAction = true, liveDraft, liveReferences, liveVenueCatalog, liveDirty = false, liveSection }: {
-  detail: OrganizerEventDetail;
-  /** The section open beside the rail. */
-  current: OrganizerWorkspaceSection;
-  onSection: (section: OrganizerWorkspaceSection, target?: string) => void;
-  compact?: boolean;
-  /** Off where the next step already stands outside the rail. */
-  showNextAction?: boolean;
-  liveDraft?: OrganizerEventDraft;
-  liveReferences?: OrganizerReferenceCatalog;
-  liveVenueCatalog?: OrganizerVenueCatalog;
-  liveDirty?: boolean;
-  liveSection?: "event" | "venue";
-}) {
   const readiness = detail.workspace.readiness;
   const catalog = liveVenueCatalog ?? detail.venueCatalog;
-  const liveEventIssues = liveDraft && liveDirty
-    ? [...organizerGuidedDraftIssues(liveDraft, "identity_source", catalog), ...organizerGuidedDraftIssues(liveDraft, "days", catalog), ...validateOrganizerReferences(liveDraft, liveReferences ?? detail.referenceCatalog ?? { organizers: [], categories: [] })]
+  const effectiveDraft = liveDraft ?? detail.draft;
+  const draftValidation = liveDraft && liveDirty
+    ? [...validateOrganizerEventDraft(liveDraft), ...validateOrganizerReferences(liveDraft, liveReferences ?? detail.referenceCatalog ?? { organizers: [], categories: [] }), ...validateOrganizerVenueCatalogAssignments(liveDraft.venue.assignments, catalog)]
+        .filter((issue) => issue.severity === "error")
     : [];
-  const liveVenueIssues = liveDraft && liveDirty ? organizerGuidedDraftIssues(liveDraft, "venue", catalog) : [];
-  const liveIssues = [...liveEventIssues, ...liveVenueIssues];
+  const liveEventIssues = draftValidation.filter((issue) => issue.step === "event");
+  const liveVenueIssues = draftValidation.filter((issue) => issue.step === "venue");
+
+  const storedBlockers = readiness.blockers.filter((b) => b.code !== "validation_required" && b.code !== "submission_required");
   const blockers = liveDraft && liveDirty && liveSection
     ? [
-      ...liveIssues.map((issue) => ({ section: issue.step === "venue" ? "venue" as const : "event" as const, code: issue.code, message: issue.message, target: issue.target })),
-      ...((liveSection === "venue" ? liveVenueIssues : liveEventIssues).length > 0
-        ? []
-        : [{
-          section: liveSection,
-          code: `unsaved_${liveSection}`,
-          message: liveSection === "venue" ? "場館與場地已選好，尚未儲存。" : "活動基本資料已修改，尚未儲存。",
-        }]),
+      ...draftValidation.map((issue) => ({ section: issue.step === "venue" ? "venue" as const : "event" as const, code: issue.code, message: issue.message, target: issue.target })),
+      ...storedBlockers.filter((b) => b.section !== "event" && b.section !== "venue"),
     ]
-    /* The rail reports what is wrong, not everything that is not yet done. A
-     * section nobody has started is neutral, and the complete list of blocking
-     * issues belongs to 檢查與發布, where it is asked for rather than carried
-     * alongside every other screen. The live branch above is exempt: it is about
-     * the section being edited right now, which is by definition engaged with
-     * (#221 4.4, 4.5). */
-    : readiness.blockers.filter((blocker) => readiness.sections
-      .some((section) => section.id === blocker.section && section.state === "needs_attention"));
-  const visibleBlockers = blockers.slice(0, compact ? 3 : 5);
+    : storedBlockers;
+
   const currentSavedState = liveSection
     ? readiness.sections.find((item) => item.id === liveSection)?.state
     : undefined;
-  const completed = liveDirty && currentSavedState === "complete" ? readiness.completed - 1 : readiness.completed;
+  const completed = liveDirty && currentSavedState === "complete" ? Math.max(0, readiness.completed - 1) : readiness.completed;
   const nextSection = liveDirty && liveSection ? liveSection : readiness.suggestedNextSection;
   const liveSectionIndex = liveSection ? ORGANIZER_WORKSPACE_SECTIONS.indexOf(liveSection) : -1;
-  // Already standing on the next step, the button would send the reader to
-  // the panel beside it and visibly do nothing; the marked row says it instead.
   const showNext = nextSection !== current;
-  return <aside className={styles.readiness} aria-label="活動準備進度">
-    <div className={styles.readinessHead}><h3>準備進度</h3><strong>{completed}/{readiness.total}</strong></div>
-    <p>最後儲存 {new Date(detail.event.updatedAt).toLocaleString("zh-TW")}</p>
-    {showNext && showNextAction && <button type="button" className={styles.nextAction} onClick={() => onSection(nextSection)}>
-      下一步：{organizerSectionLabel(detail, nextSection)}
-    </button>}
-    {/* Named, because this is now the only way to reach a section: the strip
-        that used to carry 活動項目 above the panel was a second copy of this
-        list, kept in step by hand (#221 1.1). The open section is marked, so
-        the list also answers where the reader is. */}
-    <div className={styles.readinessList} role="group" aria-label="活動項目">{readiness.sections.map((item) => <button type="button" key={item.id} aria-current={item.id === current ? "page" : undefined} onClick={() => onSection(item.id)}>
-      <span>{organizerSectionLabel(detail, item.id)}</span><small data-state={item.state}>{liveDirty && liveSection
-        ? item.id === liveSection ? "尚未儲存" : ORGANIZER_WORKSPACE_SECTIONS.indexOf(item.id) > liveSectionIndex ? "需先儲存" : organizerSectionStateLabel(detail, item)
-        : organizerSectionStateLabel(detail, item)}</small>
-    </button>)}</div>
-    <div className={styles.blockerList}><h4>待修正清單</h4>{visibleBlockers.length === 0 ? <p>{showNext ? "沒有需要修正的項目；還沒開始的工作看上面的下一步。" : "沒有需要修正的項目。"}</p> : visibleBlockers.map((blocker, index) => <button type="button" key={`${blocker.section}-${blocker.code}-${index}`} onClick={() => onSection(blocker.section, organizerIssueTarget(blocker, liveDraft ?? detail.draft))}>
-      <strong>{organizerSectionLabel(detail, blocker.section)}</strong><span>{organizerIssueMessage(blocker, catalog, liveDraft ?? detail.draft)}</span>
-    </button>)}</div>
-    {blockers.length > visibleBlockers.length && <p>另有 {blockers.length - visibleBlockers.length} 項，請到對應項目處理。</p>}
-  </aside>;
+
+  return <section className={styles.progressHeader} aria-label="活動準備進度">
+    <div className={styles.progressTopRow}>
+      <div className={styles.progressMeta}>
+        <strong>建置進度 {completed}/{readiness.total}</strong>
+        <span>最後儲存 {new Date(detail.event.updatedAt).toLocaleString("zh-TW")}</span>
+      </div>
+      <div className={styles.progressActions}>
+        {blockers.length > 0 && <details ref={menu} className={styles.blockerMenu}>
+          <summary>待處理 {blockers.length} 項</summary>
+          <div className={styles.blockerPopover}>
+            <div className={styles.blockerList}>
+              {blockers.slice(0, 12).map((blocker, index) => <button
+                type="button"
+                key={`${blocker.section}-${blocker.code}-${index}`}
+                onClick={() => {
+                  if (menu.current) menu.current.open = false;
+                  if (blocker.section === "map" && blocker.target?.includes("/")) {
+                    const [periodKey, venueSpaceId] = blocker.target.split("/");
+                    if (periodKey && venueSpaceId) { onLocateMap(periodKey, venueSpaceId); return; }
+                  }
+                  onSection(blocker.section, organizerIssueTarget(blocker, effectiveDraft));
+                }}
+              >
+                <strong>{organizerSectionLabel(detail, blocker.section)}</strong>
+                <span>{organizerIssueMessage(blocker, catalog, effectiveDraft)}</span>
+              </button>)}
+              {blockers.length > 12 && <p>另有 {blockers.length - 12} 項，請進入對應步驟查看。</p>}
+            </div>
+          </div>
+        </details>}
+        {showNext && <button type="button" className={styles.nextAction} onClick={() => onSection(nextSection)}>
+          下一步：{organizerSectionLabel(detail, nextSection)}
+        </button>}
+      </div>
+    </div>
+    <ol className={styles.steps} aria-label="活動項目">
+      {readiness.sections.map((item, index) => {
+        const liveStepIssues = item.id === "event" ? liveEventIssues : item.id === "venue" ? liveVenueIssues : [];
+        const label = liveDirty && liveSection
+          ? item.id === liveSection
+            ? (liveStepIssues.length > 0 ? `尚未儲存・缺 ${liveStepIssues.length} 項` : "尚未儲存")
+            : ORGANIZER_WORKSPACE_SECTIONS.indexOf(item.id) > liveSectionIndex ? "需先儲存" : organizerSectionStateLabel(detail, item)
+          : organizerSectionStateLabel(detail, item);
+        return <li key={item.id}>
+          <button type="button" aria-current={item.id === current ? "step" : undefined} onClick={() => onSection(item.id)}>
+            <span className={styles.stepNumber}>{index + 1}</span>
+            <span>
+              <strong>{organizerSectionLabel(detail, item.id)}</strong>
+              <small data-state={liveDirty && item.id === liveSection ? "needs_attention" : item.state}>{label}</small>
+            </span>
+          </button>
+        </li>;
+      })}
+    </ol>
+  </section>;
 }
 
 function CreateEntry({ onStarted, onCreated, onInvitationFailed }: {
@@ -851,9 +658,6 @@ function StepContent({ session, detail, section, onSection, onChanged, onDirtyCh
   session: PortalSession;
   detail: OrganizerEventDetail;
   section: OrganizerWorkspaceSection;
-  /* A section whose prerequisite lives in another one has to be able to send
-   * the reader there: 「先匯入這個活動日的攤位名單」 is only useful with a way to
-   * go and do it (#221 Phase 5). */
   onSection: (section: OrganizerWorkspaceSection, target?: string) => void;
   onChanged: () => Promise<void>;
   onDirtyChange: (dirty: boolean) => void;
@@ -863,11 +667,31 @@ function StepContent({ session, detail, section, onSection, onChanged, onDirtyCh
   fieldRequest: FieldRequest | null;
   onLocate: (location: OrganizerMapLocation) => void;
 }) {
-  if (section === "event" || section === "venue") return <DraftForm detail={detail} section={section} fieldRequest={fieldRequest} onChanged={onChanged} onDirtyChange={onDirtyChange} onSaveReady={onDraftSaveReady} onDraftStateChange={onDraftStateChange} />;
+  const isCreate = detail.event.operation !== "AMEND";
+  if (section === "event" || section === "venue") {
+    const nextSection = section === "event" ? "venue" : "import";
+    return <DraftForm
+      detail={detail}
+      section={section}
+      fieldRequest={fieldRequest}
+      nextSectionLabel={isCreate ? organizerSectionLabel(detail, nextSection) : undefined}
+      onAdvance={isCreate ? () => onSection(nextSection) : undefined}
+      onChanged={onChanged}
+      onDirtyChange={onDirtyChange}
+      onSaveReady={onDraftSaveReady}
+      onDraftStateChange={onDraftStateChange}
+    />;
+  }
   if (section === "import") return detail.event.operation === "AMEND"
     ? <OrganizerAmendmentPanel detail={detail} onChanged={onChanged} onDirtyChange={onDirtyChange} onSaveReady={onDraftSaveReady} />
-    : <ImportPanel detail={detail} onChanged={onChanged} onSection={onSection} onDirtyChange={onDirtyChange} onSaveReady={onDraftSaveReady} onLocate={onLocate} />;
-  if (section === "map") return <OrganizerMapPanel detail={detail} onChanged={onChanged} onSection={onSection} location={mapLocation} onDirtyChange={onDirtyChange} onSaveReady={onDraftSaveReady} />;
-  return <ReviewPanel session={session} detail={detail} onChanged={onChanged} onSection={onSection} />;
+    : <ImportPanel detail={detail} onChanged={onChanged} onSection={onSection} onNextSection={() => onSection("map")} onDirtyChange={onDirtyChange} onSaveReady={onDraftSaveReady} onLocate={onLocate} />;
+  if (section === "map") return <OrganizerMapPanel detail={detail} onChanged={onChanged} onSection={onSection} onNextSection={() => onSection("review")} location={mapLocation} onDirtyChange={onDirtyChange} onSaveReady={onDraftSaveReady} />;
+  return <ReviewPanel
+    session={session}
+    detail={detail}
+    onChanged={onChanged}
+    onSection={onSection}
+    onLocateMap={(periodKey, venueSpaceId, code) => onLocate({ candidateId: detail.event.id, periodKey, venueSpaceId, code, nonce: Date.now() })}
+  />;
 }
 

@@ -239,6 +239,50 @@ export function suggestOrganizerBoothCodeWidth(values: readonly string[]): numbe
   return null;
 }
 
+export type SuggestedOrganizerHeaderColumns = {
+  day: number | null;
+  venueSpace: number | null;
+  area: number | null;
+  boothCode: number | null;
+  circleName: number | null;
+  stableKey: number | null;
+};
+
+const HEADER_ALIASES: Record<keyof SuggestedOrganizerHeaderColumns, readonly string[]> = {
+  boothCode: ["攤位代碼", "攤位編號", "攤位號碼", "攤位號", "攤號", "攤位", "boothcode", "boothno", "boothnumber", "booth", "space"],
+  circleName: ["社團名稱", "社團名", "參展社團", "攤位名稱", "社團", "circlename", "circle"],
+  day: ["活動日", "參展日", "出席日", "活動日期", "日期", "天數", "day", "date"],
+  venueSpace: ["場地", "場地名稱", "展場", "館別", "樓層", "場館", "venuespace", "hall", "venue"],
+  area: ["展區", "展區名稱", "分區", "區域", "area", "zone"],
+  stableKey: ["主辦內部編號", "內部編號", "社團編號", "報名編號", "報名序號", "stablekey", "circleid"],
+};
+
+/** Matches a worksheet's header row against common organizer column names so
+ * standard files (including the downloaded sample) need zero manual picks. */
+export function suggestOrganizerHeaderColumns(header: readonly unknown[]): SuggestedOrganizerHeaderColumns {
+  const normalized = header.map((cell) => compact(cell).toLocaleLowerCase("zh-Hant").replace(/[\s_()（）\-/]+/gu, ""));
+  const used = new Set<number>();
+  const pick = (aliases: readonly string[]): number | null => {
+    for (const alias of aliases) {
+      const index = normalized.findIndex((name, col) => !used.has(col) && name === alias);
+      if (index >= 0) {
+        used.add(index);
+        return index;
+      }
+    }
+    return null;
+  };
+  // Match specific required columns first so "攤位名稱" goes to circleName if "攤位" is alongside it,
+  // and exact matches take priority in alias order.
+  const boothCode = pick(HEADER_ALIASES.boothCode);
+  const circleName = pick(HEADER_ALIASES.circleName);
+  const day = pick(HEADER_ALIASES.day);
+  const venueSpace = pick(HEADER_ALIASES.venueSpace);
+  const area = pick(HEADER_ALIASES.area);
+  const stableKey = pick(HEADER_ALIASES.stableKey);
+  return { day, venueSpace, area, boothCode, circleName, stableKey };
+}
+
 /** Cells that already list several codes for one circle. Every part must carry
  * a digit, so a spaced code such as 「A 01」 is not read as two booths.
  * Suggest only, like the width: the format stays the organizer's choice. */

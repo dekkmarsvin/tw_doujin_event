@@ -73,6 +73,30 @@ test("CSV parsing preserves quoted newlines and source row numbers", () => {
   ]);
 });
 
+test("header column suggestion matches the generated sample and common organizer aliases without collisions", () => {
+  const sample = imports.buildOrganizerImportSample({
+    days: [{ id: "1", label: "第一天" }],
+    spaces: [{ id: "hall-a", label: "爭艷館", divided: true }],
+    requiresArea: true,
+  });
+  assert.deepEqual(imports.suggestOrganizerHeaderColumns(sample.header), {
+    day: 0,
+    venueSpace: 1,
+    area: 2,
+    boothCode: 3,
+    circleName: 4,
+    stableKey: 5,
+  });
+  assert.deepEqual(imports.suggestOrganizerHeaderColumns(["攤位編號", "參展社團", "備註", "日期"]), {
+    day: 3,
+    venueSpace: null,
+    area: null,
+    boothCode: 0,
+    circleName: 1,
+    stableKey: null,
+  });
+});
+
 test("required mapping accepts columns or unambiguous fixed event values", () => {
   const result = imports.prepareOrganizerImport({
     rows: [

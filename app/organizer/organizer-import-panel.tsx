@@ -7,7 +7,7 @@ import { useEditorSaveStatus } from "../workspace-save-status";
 import { RequiredMark } from "./organizer-field-guidance";
 import { createOrganizerVenue, createOrganizerVenueSpace, putOrganizerImport, type OrganizerEventDetail, type OrganizerMapLocation } from "../organizer-client";
 import { organizerSourceLabel } from "../organizer-event";
-import { buildOrganizerImportMetadata, buildOrganizerImportSample, findOrganizerListedBoothCodes, isOrganizerImportMappingTooLarge, isValidOrganizerBoothCodeWidth, listImportColumnValues, prepareOrganizerImport, suggestOrganizerImportValueTarget, previewOrganizerBoothSplits, suggestOrganizerBoothCodeWidth, toOrganizerCsv, type OrganizerImportFieldMapping, type OrganizerImportMapping, type OrganizerImportOverrideField, type OrganizerImportOverrides, type OrganizerRejectedImportRow } from "../organizer-import";
+import { buildOrganizerImportMetadata, buildOrganizerImportSample, findOrganizerListedBoothCodes, isOrganizerImportMappingTooLarge, isValidOrganizerBoothCodeWidth, listImportColumnValues, prepareOrganizerImport, previewOrganizerBoothSplits, suggestOrganizerBoothCodeWidth, suggestOrganizerHeaderColumns, suggestOrganizerImportValueTarget, toOrganizerCsv, type OrganizerImportFieldMapping, type OrganizerImportMapping, type OrganizerImportOverrideField, type OrganizerImportOverrides, type OrganizerRejectedImportRow } from "../organizer-import";
 import { normalizeOrganizerVenueSourceUrl, type OrganizerVenueCatalogSpace, type OrganizerVenueCatalogVenue, type OrganizerVenueSpaceAreaMode } from "../organizer-venue-catalog";
 import { readOrganizerWorkbook, type OrganizerWorkbookSheet } from "../organizer-workbook";
 import { IDLE, message, organizerVenueSpaceLabel, type Notice } from "./organizer-shared";
@@ -43,6 +43,7 @@ type ImportPanelProps = {
   detail: OrganizerEventDetail;
   onChanged: () => Promise<void>;
   onSection: (section: "venue") => void;
+  onNextSection?: () => void;
   onDirtyChange: (dirty: boolean) => void;
   onSaveReady: (save: (() => Promise<boolean>) | null) => void;
   onLocate: (location: OrganizerMapLocation) => void;
@@ -51,26 +52,23 @@ type ImportPanelProps = {
 export function ImportPanel(props: ImportPanelProps) {
   const [importing, setImporting] = useState(false);
   const { detail } = props;
-  if (importing) return <ImportWizard {...props} onBack={() => setImporting(false)} />;
-  if (detail.import) return <SavedImportList {...props} onImport={() => setImporting(true)} />;
-  const sample = buildOrganizerImportSample({
-    days: detail.draft.event.days.map(day => ({ id: day.id, label: day.label })),
-    spaces: detail.draft.venue.assignments.map(space => ({ id: space.venueSpaceId, label: organizerVenueSpaceLabel(detail.venueCatalog, space.venueSpaceId), divided: space.areaMode !== "none" })),
-    requiresArea: detail.draft.venue.assignments.some(space => space.areaMode !== "none"),
-  });
-  return <section className={styles.panel}><div className={styles.panelHead}><h3>攤位名單</h3><button type="button" disabled={!["draft", "changes_requested"].includes(detail.event.status)} onClick={() => setImporting(true)}>匯入檔案</button></div>
-    <p>尚未加入攤位名單。</p><ImportSampleCard sample={sample} fileBase={detail.draft.event.id ?? "event"} /></section>;
+  if (detail.import && !importing) {
+    return <SavedImportList {...props} onImport={() => setImporting(true)} />;
+  }
+  return <ImportWizard {...props} canBack={Boolean(detail.import)} onBack={() => setImporting(false)} />;
 }
 
-function ImportWizard({ detail, onChanged, onSection, onDirtyChange, onSaveReady, onBack }: ImportPanelProps & { onBack: () => void }) {
-  const [step, setStep] = useState(1);
+function ImportWizard({ detail, onChanged, onSection, onDirtyChange, onSaveReady, canBack, onBack }: ImportPanelProps & { canBack: boolean; onBack: () => void }) {
   const [leaving, setLeaving] = useState(false);
   const [expectedVersion, setExpectedVersion] = useState(detail.event.version);
   const [conflict, setConflict] = useState(false);
+  const [reloadingConflict, setReloadingConflict] = useState(false);
   const [committed, setCommitted] = useState(false);
   const [previewGroup, setPreviewGroup] = useState<"ready" | "rejected" | "excluded">("ready");
   const [previewPage, setPreviewPage] = useState(0);
   const [fileName, setFileName] = useState("");
+  const [mappingOpen, setMappingOpen] = useState(false);
+  const [showScopeMapping, setShowScopeMapping] = useState(false);
   const { notice: loadNotice, fail: loadFailed } = useActionFeedback();
   const readFeedback = useActionFeedback();
   const saveFeedback = useActionFeedback();
@@ -91,7 +89,6 @@ function ImportWizard({ detail, onChanged, onSection, onDirtyChange, onSaveReady
   const [stableColumn, setStableColumn] = useState<number | null>(null);
   const [dayValueMap, setDayValueMap] = useState<Record<string, string>>({});
   const [spaceValueMap, setSpaceValueMap] = useState<Record<string, string>>({});
-  const [previewRequested, setPreviewRequested] = useState(false);
   const [areaGeneration] = useState(detail.event.version);
   const [overrides, setOverrides] = useState<OrganizerImportOverrides>({});
   const [excluded, setExcluded] = useState<readonly ExcludedImportRow[]>([]);
@@ -99,23 +96,54 @@ function ImportWizard({ detail, onChanged, onSection, onDirtyChange, onSaveReady
   useEffect(() => {
     const dirty = !!bytes;
     onDirtyChange(dirty);
-    // Import requires the explicit final confirmation, never an implicit navigation
-    // save, so an unfinished import offers no save; the dialog then says how to finish it.
-    onSaveReady(dirty ? null : async () => true);
+    // Import requires the explicit final confirmation, never an implicit navigation save.
+    onSaveReady(null);
     const warn = (event: BeforeUnloadEvent) => { if (dirty) event.preventDefault(); };
     window.addEventListener("beforeunload", warn);
     return () => { onDirtyChange(false); onSaveReady(null); window.removeEventListener("beforeunload", warn); };
   }, [bytes, onDirtyChange, onSaveReady]);
-  // A source row is a physical line in a CSV but a filtered index in a
-  // worksheet, so another file, sheet or header row changes what every row
-  // number means. Corrections keyed by those numbers cannot survive that.
-  const forgetPreview = () => {
-    setPreviewRequested(false);
+
+  const requiresAreaMapping = detail.draft.venue.assignments.some((assignment) => assignment.areaMode !== "none");
+
+  if (!conflict && detail.event.version > expectedVersion) {
+    setExpectedVersion(detail.event.version);
+  }
+
+  const applyAutoMapping = (targetSheet: OrganizerWorkbookSheet | undefined, targetHeaderRow: number) => {
     setOverrides({});
     setExcluded([]);
     setPreviewPage(0);
     setDayValueMap({});
     setSpaceValueMap({});
+    setBoothCodeWidth("");
+    setBoothCodeMode("single");
+    if (!targetSheet || targetHeaderRow < 1 || targetHeaderRow >= targetSheet.rows.length) {
+      setBoothColumn(null);
+      setCircleColumn(null);
+      setStableColumn(null);
+      setMappingOpen(true);
+      return;
+    }
+    const headerCells = targetSheet.rows[targetHeaderRow - 1]?.cells ?? [];
+    const guessed = suggestOrganizerHeaderColumns(headerCells);
+    setBoothColumn(guessed.boothCode);
+    setCircleColumn(guessed.circleName);
+    setStableColumn(guessed.stableKey);
+    const nextDay: MappingChoice = guessed.day !== null
+      ? { column: guessed.day, fixed: onlyDay?.id ?? "" }
+      : { column: null, fixed: onlyDay?.id ?? "" };
+    const nextSpace: MappingChoice = guessed.venueSpace !== null
+      ? { column: guessed.venueSpace, fixed: onlySpace?.venueSpaceId ?? "" }
+      : { column: null, fixed: onlySpace?.venueSpaceId ?? "" };
+    setDay(nextDay);
+    setVenueSpace(nextSpace);
+    setArea(requiresAreaMapping && guessed.area !== null
+      ? { mode: "column", column: guessed.area, fixed: "" }
+      : { mode: "none", column: null, fixed: "" });
+    const missingCore = guessed.boothCode === null || guessed.circleName === null
+      || (nextDay.column === null && !nextDay.fixed)
+      || (nextSpace.column === null && !nextSpace.fixed);
+    setMappingOpen(missingCore);
   };
 
   const sourceLabel = organizerSourceLabel(detail.draft.officialSource);
@@ -134,7 +162,6 @@ function ImportWizard({ detail, onChanged, onSection, onDirtyChange, onSaveReady
   const assignments = detail.draft.venue.assignments;
   const catalog = detail.venueCatalog;
   const days = detail.draft.event.days;
-  const requiresAreaMapping = assignments.some((assignment) => assignment.areaMode !== "none");
   const areaModeByVenueSpace = useMemo(() => Object.fromEntries(assignments.map((assignment) => [
     assignment.venueSpaceId, assignment.areaMode ?? "imported",
   ])), [assignments]);
@@ -245,16 +272,27 @@ function ImportWizard({ detail, onChanged, onSection, onDirtyChange, onSaveReady
   const excludedRows = useMemo(() => excluded.map((row) => row.sourceRow), [excluded]);
   const prepared = useMemo(() => {
     if (!sheet || !mapping) return null;
-    // prepareOrganizerImport rejects an unusable header row by throwing. The
-    // preview now recomputes as the organizer types, so that refusal is shown
-    // in place instead of raised as one notice per keystroke.
     try {
       return { ok: true as const, ...prepareOrganizerImport({ rows: sheet.rows, headerRow, mapping, areaModeByVenueSpace, areaAssignments: assignments, areaGeneration, overrides, excludedRows }) };
     } catch (error) {
       return { ok: false as const, message: message(error) };
     }
   }, [sheet, headerRow, mapping, areaModeByVenueSpace, assignments, areaGeneration, overrides, excludedRows]);
-  const result = previewRequested && prepared?.ok ? prepared : null;
+  const result = prepared?.ok ? prepared : null;
+
+  // Automatically surface rejected rows when a fresh result carries rejections and the user hasn't picked another group.
+  const rejectedCount = result?.rejected.length ?? 0;
+  const [lastRejectedCount, setLastRejectedCount] = useState(0);
+  if (rejectedCount !== lastRejectedCount) {
+    setLastRejectedCount(rejectedCount);
+    if (rejectedCount > 0 && lastRejectedCount === 0) {
+      setPreviewGroup("rejected");
+      setPreviewPage(0);
+    } else if (rejectedCount === 0 && previewGroup === "rejected") {
+      setPreviewGroup("ready");
+      setPreviewPage(0);
+    }
+  }
 
   const derived = useMemo(() => {
     const spaces = new Map<string, Map<string, number>>();
@@ -417,142 +455,235 @@ function ImportWizard({ detail, onChanged, onSection, onDirtyChange, onSaveReady
     };
     if (await saveFeedback.run(work(), "名單已匯入。")) onBack();
   };
+  const unmappedDayValues = dayColumnValues.filter((item) => !(Object.hasOwn(validDayValueMap, item.value) ? validDayValueMap[item.value] : item.autoTarget)).length;
+  const unmappedSpaceValues = spaceColumnValues.filter((item) => !(Object.hasOwn(validSpaceValueMap, item.value) ? validSpaceValueMap[item.value] : item.autoTarget)).length;
+  const missingFixedDay = day.column === null && !day.fixed;
+  const missingFixedSpace = venueSpace.column === null && !venueSpace.fixed;
+  const mappingIncompleteReason = !sheet ? null
+    : boothColumn === null && circleColumn === null ? "請選擇「攤位代碼」與「社團名稱」欄位。"
+    : boothColumn === null ? "請選擇「攤位代碼」欄位。"
+    : circleColumn === null ? "請選擇「社團名稱」欄位。"
+    : missingFixedDay ? "請選擇活動日，或指定活動日來源欄位。"
+    : missingFixedSpace ? "請選擇場地，或指定場地來源欄位。"
+    : areaColumnOutOfRange ? "請重新選擇展區欄位。"
+    : fixedWidthInvalid || (boothCodeMode === "fixed-width" && parsedBoothCodeWidth === undefined) ? "請輸入固定字元數（1–80）。"
+    : unmappedDayValues > 0 ? `尚有 ${unmappedDayValues} 個活動日來源值未對應。`
+    : unmappedSpaceValues > 0 ? `尚有 ${unmappedSpaceValues} 個場地來源值未對應。`
+    : null;
+
+  const canCollapseDefaultScope = Boolean(
+    onlyDay && day.column === null && day.fixed === onlyDay.id
+    && onlySpace && venueSpace.column === null && venueSpace.fixed === onlySpace.venueSpaceId
+    && !requiresAreaMapping,
+  );
+
+  const submitBlockedReason = !result ? mappingIncompleteReason ?? (prepared && !prepared.ok ? prepared.message : "請先選擇檔案。")
+    : mappingTooLarge ? "欄位對應內容過大，請縮短或減少來源檔中的場地／活動日別名。"
+    : derivedBlocked ? "檔案包含尚未加入活動的場地，請先前往「場館與場地」新增或調整欄位對應。"
+    : result.rejected.length > 0 ? `尚有 ${result.rejected.length} 筆待修正資料，請在「待修正」分頁補齊或排除後再匯入。`
+    : result.rows.length === 0 ? "目前沒有可匯入的攤位資料。"
+    : null;
+
   return <section className={`${styles.panel} ${styles.importWizard}`} onChangeCapture={() => saveFeedback.clear()}>
-    <div className={styles.panelHead}><h3>匯入攤位名單</h3><button type="button" className={styles.ghost} disabled={saveFeedback.pending || readFeedback.pending} onClick={() => bytes ? setLeaving(true) : onBack()}>返回名單</button></div>
-    <ol className={styles.importSteps} aria-label="匯入步驟">{["選擇檔案", "欄位對照", "預覽與確認"].map((name, index) => <li key={name} aria-current={step === index + 1 ? "step" : undefined}>{index + 1} · {name}</li>)}</ol>
+    <div className={styles.panelHead}>
+      <div>
+        <h3>{detail.import ? "重新匯入攤位名單" : "匯入攤位名單"}</h3>
+        <p>選擇 CSV 或 Excel（.xlsx）檔案，系統會自動對應常見欄位並直接預覽結果。</p>
+      </div>
+      {canBack && <button type="button" className={styles.ghost} disabled={saveFeedback.pending || readFeedback.pending} onClick={() => bytes ? setLeaving(true) : onBack()}>返回已存名單</button>}
+    </div>
     <ActionNotice notice={loadNotice} />
     <fieldset className={styles.formFields} disabled={saveFeedback.pending || !editable || conflict || committed} aria-label="匯入檔案與欄位對應">
-    {step === 1 && <>
       <div className={styles.importFileFields}>
-        <label>來源檔案<input type="file" disabled={readFeedback.pending} accept=".csv,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" onChange={event => {
+        <label>來源檔案（.csv / .xlsx）<input type="file" disabled={readFeedback.pending} accept=".csv,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" onChange={event => {
           const file = event.target.files?.[0]; if (!file) return;
           void readFeedback.run(readOrganizerWorkbook(file).then(workbook => {
-            forgetPreview(); setBoothCodeMode("single"); setBoothCodeWidth("");
+            const firstSheet = workbook.sheets[0];
             setFileName(file.name); setBytes(workbook.bytes); setSheets(workbook.sheets);
-            setSheetName(workbook.sheets[0]?.name ?? ""); setHeaderRow(1); return workbook;
+            setSheetName(firstSheet?.name ?? ""); setHeaderRow(1);
+            applyAutoMapping(firstSheet, 1);
+            return workbook;
           }), "檔案已讀取。");
-        }} />{fileName && <small>{fileName}</small>}<ActionNotice notice={readFeedback.notice} /></label>
-        <label>工作表<select disabled={sheets.length < 2} value={sheetName} onChange={event => { setSheetName(event.target.value); forgetPreview(); }}><option value="">尚未選擇</option>{sheets.map(item => <option key={item.name}>{item.name}</option>)}</select></label>
-        <label>標題列<input type="number" min={1} max={sheet?.rows.length ?? 1} value={headerRow} onChange={event => { setHeaderRow(Number(event.target.value)); forgetPreview(); }} /></label>
+        }} />{fileName && <small>目前檔案：{fileName}</small>}<ActionNotice notice={readFeedback.notice} /></label>
+        {sheets.length >= 2 && <label>工作表<select value={sheetName} onChange={event => {
+          const nextName = event.target.value;
+          const nextSheet = sheets.find((item) => item.name === nextName);
+          setSheetName(nextName);
+          applyAutoMapping(nextSheet, headerRow);
+        }}>{sheets.map(item => <option key={item.name} value={item.name}>{item.name}</option>)}</select></label>}
+        {sheet && <label>標題列<input type="number" min={1} max={Math.max(1, (sheet.rows.length ?? 1) - 1)} value={headerRow} onChange={event => {
+          const nextRow = Number(event.target.value);
+          setHeaderRow(nextRow);
+          applyAutoMapping(sheet, nextRow);
+        }} /></label>}
       </div>
-      {!sheet ? <div className={styles.sample}><h4>填寫範例</h4><ImportSampleCard sample={sample} fileBase={detail.draft.event.id ?? "event"} /></div>
-        : <details className={styles.sample}><summary>查看填寫範例／下載範本</summary><ImportSampleCard sample={sample} fileBase={detail.draft.event.id ?? "event"} /></details>}
-      <button type="button" disabled={!sheet || readFeedback.pending || !Number.isInteger(headerRow) || headerRow < 1 || headerRow >= (sheet?.rows.length ?? 0)} onClick={() => setStep(2)}>下一步：欄位對照</button>
-    </>}
-    {step === 2 && sheet && <>
-      <details className={styles.sample} open><summary>來源資料 · {fileName}</summary><div className={styles.sampleTable}><table><thead><tr>{header.map((name, index) => <th key={index}>{String(name)}</th>)}</tr></thead><tbody>{sheet.rows.slice(headerRow, headerRow + 5).map(row => <tr key={row.sourceRow}>{row.cells.map((cell, index) => <td key={index}>{String(cell ?? "")}</td>)}</tr>)}</tbody></table></div></details>
-      <div className={styles.mappingGrid}>
-        {select("活動日", day, chooseDay, "活動日代碼", dayOptions)}
-        {select("場地", venueSpace, chooseVenueSpace, "場地", spaceOptions)}
-        {/* The read-only card carries the same title, sub-label and value line
-            as the pickers beside it, so the row reads as one row. */}
-        {requiresAreaMapping ? <>
-          <fieldset className={styles.mappingField}>
-            <legend>展區（選填）</legend>
-            <div>
-              <label className={styles.subLabel}>來源欄位
-                <select aria-invalid={areaColumnOutOfRange || undefined}
-                  value={area.mode === "column" ? (area.column !== null && area.column < header.length ? String(area.column) : "") : area.mode}
-                  onChange={(event) => {
-                    const value = event.target.value;
-                    if (value === "") setArea({ mode: "column", column: null, fixed: "" });
-                    else if (value === "none") setArea({ mode: "none", column: null, fixed: "" });
-                    else if (value === "fixed") setArea((current) => ({ mode: "fixed", column: null, fixed: current.fixed }));
-                    else setArea({ mode: "column", column: Number(value), fixed: "" });
-                  }}>
-                  {areaColumnOutOfRange && <option value="">請重新選擇展區欄</option>}
-                  <option value="none">沒有分區（預設）</option>
-                  <option value="fixed">所有列相同</option>
-                  {header.map((name, index) => <option value={index} key={index}>{index + 1}. {String(name || "（空白）")}</option>)}
-                </select>
-                {areaColumnOutOfRange && <small role="alert" className={styles.fieldError}>原展區欄超出目前工作表欄數，請重新選擇或改選「沒有分區」。</small>}
+
+      {!sheet ? <div className={styles.sample}><h4>填寫範例與範本下載</h4><ImportSampleCard sample={sample} fileBase={detail.draft.event.id ?? "event"} /></div> : <>
+        <details className={styles.importMappingAccordion} open={mappingOpen || Boolean(mappingIncompleteReason)} onToggle={(event) => setMappingOpen((event.currentTarget as HTMLDetailsElement).open)}>
+          <summary>
+            <span>
+              <strong>欄位對照與拆碼設定</strong>
+              {mappingIncompleteReason
+                ? <em className={styles.fieldError}> · {mappingIncompleteReason}</em>
+                : <small> · 已對應：攤位「{String(header[boothColumn!] || `第 ${boothColumn! + 1} 欄`)}」、社團「{String(header[circleColumn!] || `第 ${circleColumn! + 1} 欄`)}」{boothCodeMode === "delimited" ? "（自動分隔多攤）" : boothCodeMode === "fixed-width" ? `（每 ${boothCodeWidth} 字一碼）` : ""}</small>}
+            </span>
+            <span className={styles.accordionHint}>{mappingOpen || Boolean(mappingIncompleteReason) ? "收合設定" : "展開調整"}</span>
+          </summary>
+          <div className={styles.importMappingBody}>
+            <details className={styles.sample}><summary>查看檔案前 5 列與下載範本 · {fileName}</summary>
+              <div className={styles.sampleTable}><table><thead><tr>{header.map((name, index) => <th key={index}>{index + 1}. {String(name)}</th>)}</tr></thead><tbody>{sheet.rows.slice(headerRow, headerRow + 5).map(row => <tr key={row.sourceRow}>{row.cells.map((cell, index) => <td key={index}>{String(cell ?? "")}</td>)}</tr>)}</tbody></table></div>
+              <ImportSampleCard sample={sample} fileBase={detail.draft.event.id ?? "event"} />
+            </details>
+
+            {canCollapseDefaultScope && !showScopeMapping ? <div className={styles.scopeDefaultBar}>
+              <span>預設套用至：<strong>{onlyDay!.label} · {assignedSpaces[0]?.label}（無分區）</strong></span>
+              <button type="button" className={styles.textButton} onClick={() => setShowScopeMapping(true)}>改由檔案欄位指定</button>
+            </div> : <div className={styles.mappingGrid}>
+              {select("活動日", day, chooseDay, "活動日代碼", dayOptions)}
+              {select("場地", venueSpace, chooseVenueSpace, "場地", spaceOptions)}
+              {requiresAreaMapping ? <>
+                <fieldset className={styles.mappingField}>
+                  <legend>展區（選填）</legend>
+                  <div>
+                    <label className={styles.subLabel}>來源欄位
+                      <select aria-invalid={areaColumnOutOfRange || undefined}
+                        value={area.mode === "column" ? (area.column !== null && area.column < header.length ? String(area.column) : "") : area.mode}
+                        onChange={(event) => {
+                          const value = event.target.value;
+                          if (value === "") setArea({ mode: "column", column: null, fixed: "" });
+                          else if (value === "none") setArea({ mode: "none", column: null, fixed: "" });
+                          else if (value === "fixed") setArea((current) => ({ mode: "fixed", column: null, fixed: current.fixed }));
+                          else setArea({ mode: "column", column: Number(value), fixed: "" });
+                        }}>
+                        {areaColumnOutOfRange && <option value="">請重新選擇展區欄</option>}
+                        <option value="none">沒有分區（預設）</option>
+                        <option value="fixed">所有列相同</option>
+                        {header.map((name, index) => <option value={index} key={index}>{index + 1}. {String(name || "（空白）")}</option>)}
+                      </select>
+                      {areaColumnOutOfRange && <small role="alert" className={styles.fieldError}>原展區欄超出目前工作表欄數，請重新選擇或改選「沒有分區」。</small>}
+                    </label>
+                    {area.mode === "fixed" && <label className={styles.subLabel}>固定值
+                      <input placeholder="展區名稱（留空視為無分區）" value={area.fixed}
+                        onChange={(event) => setArea({ mode: "fixed", column: null, fixed: event.target.value })} />
+                    </label>}
+                  </div>
+                </fieldset>
+                <div className={styles.mappingEscape}><VenueLayerGuide /></div>
+              </> : <fieldset className={`${styles.derivedField} ${styles.mappingField}`}>
+                <legend>展區</legend>
+                <div><div className={styles.subLabel}>固定值<strong>無分區</strong></div></div>
+              </fieldset>}
+              {valueMappingBlock("活動日對應", "活動日", dayColumnValues, validDayValueMap, setDayValueMap, dayOptions)}
+              {valueMappingBlock("場地對應", "場地", spaceColumnValues, validSpaceValueMap, setSpaceValueMap, spaceOptions, <>
+                {spacesWithoutValues.length > 0 && <p className={styles.issueWarning}>{spacesWithoutValues.map((space) => space.label).join("、")} 沒有對應的來源值，匯入後沒有攤位，也無法送審。這次沒用到的場地，請到場館與場地移除。</p>}
+                <p className={styles.mappingEscape}>選項裡沒有這個場地，或要移除沒用到的場地？<button type="button" className={styles.textButton} onClick={() => onSection("venue")}>前往場館與場地</button></p>
+              </>)}
+            </div>}
+
+            <div className={styles.mappingGrid}>
+              <ColumnSelect label="攤位代碼（必填）" value={boothColumn} header={header} required onChange={setBoothColumn} />
+              <ColumnSelect label="社團名稱（必填）" value={circleColumn} header={header} required onChange={setCircleColumn} />
+              <ColumnSelect label="主辦內部編號（選填）" value={stableColumn} header={header} onChange={setStableColumn} />
+            </div>
+
+            <div className={styles.importGrid}>
+              <label>攤位代碼格式<select value={boothCodeMode} onChange={(event) => { setBoothCodeMode(event.target.value as typeof boothCodeMode); setBoothCodeWidth(""); }}>
+                <option value="single">一列一個代碼</option><option value="delimited">用分隔符號分開（A01、A02）</option><option value="fixed-width">固定字元數連寫（A01A02）</option>
+              </select>
+              {boothCodeMode === "delimited" && <small>支援空白、逗號、頓號、分號與斜線。</small>}
+              {boothCodeMode === "single" && listedCodes && <><small role="status">有 {listedCodes.count} 列在同一格寫了多個代碼，例如「{listedCodes.example}」。</small>
+                <button type="button" className={styles.ghost} onClick={() => { setBoothCodeMode("delimited"); setBoothCodeWidth(""); }}>改用分隔符號分開</button></>}
+              {boothCodeMode === "single" && !listedCodes && suggestedWidth !== null && <small role="status">名單可能含合併攤位；例如每 {suggestedWidth} 個字元為一碼。請核對格式再儲存。</small>}
               </label>
-              {area.mode === "fixed" && <label className={styles.subLabel}>固定值
-                <input placeholder="展區名稱（留空視為無分區）" value={area.fixed}
-                  onChange={(event) => setArea({ mode: "fixed", column: null, fixed: event.target.value })} />
+              {boothCodeMode === "fixed-width" && <label>每個代碼的字元數<input type="number" min={1} max={80} aria-invalid={fixedWidthInvalid || undefined} value={boothCodeWidth} onChange={(event) => setBoothCodeWidth(event.target.value)} />
+                {fixedWidthInvalid && <small role="alert" className={styles.fieldError}>請輸入 1–80 的整數。</small>}
+                <small>請核對原始名單後填入；不會自動套用。</small>
+                {suggestedWidth !== null && <button type="button" className={styles.ghost} onClick={() => setBoothCodeWidth(String(suggestedWidth))}>確認使用建議的 {suggestedWidth} 個字元</button>}
               </label>}
             </div>
-          </fieldset>
-          {/* Collapsed here: by this point the choice is already made, so this
-              is something to check against rather than the first explanation. */}
-          <div className={styles.mappingEscape}><VenueLayerGuide /></div>
-        </> : <fieldset className={`${styles.derivedField} ${styles.mappingField}`}>
-          <legend>展區</legend>
-          <div><div className={styles.subLabel}>固定值<strong>無分區</strong></div></div>
-        </fieldset>}
-        {valueMappingBlock("活動日對應", "活動日", dayColumnValues, validDayValueMap, setDayValueMap, dayOptions)}
-        {valueMappingBlock("場地對應", "場地", spaceColumnValues, validSpaceValueMap, setSpaceValueMap, spaceOptions, <>
-          {spacesWithoutValues.length > 0 && <p className={styles.issueWarning}>{spacesWithoutValues.map((space) => space.label).join("、")} 沒有對應的來源值，匯入後沒有攤位，也無法送審。這次沒用到的場地，請到場館與場地移除。</p>}
-          <p className={styles.mappingEscape}>選項裡沒有這個場地，或要移除沒用到的場地？<button type="button" className={styles.textButton} onClick={() => onSection("venue")}>前往場館與場地</button></p>
-        </>)}
-        <ColumnSelect label="攤位代碼" value={boothColumn} header={header} required onChange={setBoothColumn} />
-        <ColumnSelect label="社團名稱" value={circleColumn} header={header} required onChange={setCircleColumn} />
-        <ColumnSelect label="主辦內部編號（選填）" value={stableColumn} header={header} onChange={setStableColumn} />
-      </div>
-      <div className={styles.importGrid}>
-        <label>攤位代碼格式<select value={boothCodeMode} onChange={(event) => { setBoothCodeMode(event.target.value as typeof boothCodeMode); setBoothCodeWidth(""); }}>
-          <option value="single">一列一個代碼</option><option value="delimited">用分隔符號分開（A01、A02）</option><option value="fixed-width">固定字元數連寫（A01A02）</option>
-        </select>
-        {/* A hint belongs under the control it is about; as its own grid cell
-            it sat in the next column, level with nothing. */}
-        {boothCodeMode === "delimited" && <small>支援空白、逗號、頓號、分號與斜線。</small>}
-        {/* The default reads 「A01、A02」 as one code, and the other formats sit
-            unseen inside the menu, so a file that lists codes says so here. */}
-        {boothCodeMode === "single" && listedCodes && <><small role="status">有 {listedCodes.count} 列在同一格寫了多個代碼，例如「{listedCodes.example}」。</small>
-          <button type="button" className={styles.ghost} onClick={() => { setBoothCodeMode("delimited"); setBoothCodeWidth(""); }}>改用分隔符號分開</button></>}
-        {boothCodeMode === "single" && !listedCodes && suggestedWidth !== null && <small role="status">名單可能含合併攤位；例如每 {suggestedWidth} 個字元為一碼。請核對格式再儲存。</small>}
-        </label>
-        {boothCodeMode === "fixed-width" && <label>每個代碼的字元數<input type="number" min={1} max={80} aria-invalid={fixedWidthInvalid || undefined} value={boothCodeWidth} onChange={(event) => setBoothCodeWidth(event.target.value)} />
-          {fixedWidthInvalid && <small role="alert" className={styles.fieldError}>請輸入 1–80 的整數。</small>}
-          <small>請核對原始名單後填入；不會自動套用。</small>
-          {suggestedWidth !== null && <button type="button" className={styles.ghost} onClick={() => setBoothCodeWidth(String(suggestedWidth))}>確認使用建議的 {suggestedWidth} 個字元</button>}
-        </label>}
-      </div>
-      {boothPreview && boothPreview.rowCount > 0 && <div className={styles.boothPreview}>
-        <strong role="status">拆碼結果：{boothPreview.rowCount} 列 → {boothPreview.boothCount} 攤（{boothPreview.multiRowCount} 列多攤位{boothPreview.invalidRowCount > 0 ? `，${boothPreview.invalidRowCount} 列無法拆分` : ""}）</strong>
-        <div className={styles.sampleTable}><table>
-          <thead><tr><th>來源列</th>{circleColumn !== null && <th>社團</th>}<th>來源內容</th><th>拆出攤位</th><th>當日攤數</th></tr></thead>
-          <tbody>{boothPreview.samples.map((row) => <tr key={row.sourceRow} className={row.codes === null ? styles.issueRow : undefined}>
-            <td>{row.sourceRow}</td>
-            {circleColumn !== null && <td>{row.circleName || "—"}</td>}
-            <td>{row.raw}</td>
-            <td>{row.codes ? row.codes.join("、") : "無法拆分"}</td>
-            <td className={row.count !== null && row.count > 1 ? styles.boothCountMulti : undefined}>{row.count !== null ? `${row.count} 攤` : "—"}</td>
-          </tr>)}</tbody>
-        </table></div>
-      </div>}
-      {mappingTooLarge && <p role="alert" className={styles.issueError}>欄位對應內容過大，請縮短或減少來源檔中的場地／活動日別名。</p>}
 
-      <div className={styles.row}><button type="button" className={styles.secondary} onClick={() => setStep(1)}>上一步</button><button type="button" disabled={!mapping || mappingTooLarge} onClick={() => { setPreviewRequested(true); setPreviewGroup(prepared?.ok && !prepared.rejected.length ? "ready" : "rejected"); setPreviewPage(0); setStep(3); }}>預覽對應結果</button></div>
-    </>}
-    {step === 3 && <>
-      {mappingTooLarge && <p role="alert" className={styles.issueError}>欄位對應內容過大，請縮短或減少來源檔中的場地／活動日別名。</p>}
-      {prepared && !prepared.ok && <p role="alert">{prepared.message}</p>}
-      {result && <>
-        <div className={styles.validationSummary}><b>{result.rows.length} 筆可匯入 · {result.boothCount} 個攤位代碼</b><span>{result.rejected.length} 筆待修正</span><span>{excluded.length} 筆已排除</span></div>
-        <CrossDayCircles rows={result.rows} detail={detail} />
-        {derived.filter(space => !space.declared).map(space => <p role="alert" key={space.venueSpaceId}>請先在「場館與場地」加入 {space.venueSpaceId}，或修正來源欄位。</p>)}
-        {result.issues.filter(issue => issue.severity === "warning").slice(0, 10).map(issue => <p key={`${issue.code}-${issue.row}`} role="status">{issue.message}</p>)}
-        <div className={styles.previewTabs} role="group" aria-label="預覽資料"><button type="button" aria-pressed={previewGroup === "ready"} onClick={() => { setPreviewGroup("ready"); setPreviewPage(0); }}>可匯入 {result.rows.length}</button><button type="button" aria-pressed={previewGroup === "rejected"} onClick={() => { setPreviewGroup("rejected"); setPreviewPage(0); }}>待修正 {result.rejected.length}</button><button type="button" aria-pressed={previewGroup === "excluded"} onClick={() => { setPreviewGroup("excluded"); setPreviewPage(0); }}>已排除 {excluded.length}</button></div>
-        <div className={`${styles.importPreview} ${styles.previewTable}`}><table><thead><tr><th>來源列</th><th>活動日</th><th>場地</th>{showAreaColumn && <th>展區</th>}<th>攤位</th><th>攤數</th><th>社團</th><th>主辦內部編號</th><th /></tr></thead>
-          <tbody>{previewGroup === "rejected" && result.rejected.slice(start, start + 100).map(row => <RejectedImportRow key={row.sourceRow} row={row} columns={columns} dayOptions={dayOptions} spaceOptions={spaceOptions} requiresArea={showAreaColumn} areaModeByVenueSpace={areaModeByVenueSpace} overrides={overrides[row.sourceRow]}
-            duplicate={result.issues.find(issue => issue.severity === "error" && issue.row === row.sourceRow)?.message ?? null} onCorrect={(field, value) => correct(row.sourceRow, field, value)} onRemove={() => remove(row)} />)}
-          {previewGroup === "ready" && result.rows.slice(start, start + 100).map(row => <tr key={row.sourceRow}><td>{row.sourceRow}</td><td>{days.find(day => day.id === row.dayId)?.label ?? row.dayId}</td><td>{organizerVenueSpaceLabel(catalog, row.venueSpaceId)}</td>{showAreaColumn && <td>{areaModeByVenueSpace[row.venueSpaceId] === "none" || undividedSpaceSet.has(row.venueSpaceId) ? "無分區" : result.areaLabels[row.venueSpaceId]?.[row.areaId] ?? row.areaId}</td>}<td>{row.codes.join("、")}</td><td>{row.codes.length}</td><td>{row.circleName}</td><td>{row.stableKey ?? "—"}</td><td>{flagged.has(row.sourceRow) && <button type="button" className={styles.ghost} onClick={() => remove({ ...row, boothCode: row.codes.join("、") })}>排除</button>}</td></tr>)}
-          {previewGroup === "excluded" && excluded.slice(start, start + 100).map(row => <tr key={row.sourceRow}><td>{row.sourceRow}</td><td colSpan={showAreaColumn ? 3 : 2} /><td>{row.boothCode}</td><td /><td>{row.circleName}</td><td /><td><button type="button" className={styles.ghost} onClick={() => restore(row.sourceRow)}>恢復</button></td></tr>)}
-          </tbody></table>{count === 0 && <p>沒有{previewGroup === "rejected" ? "待修正" : previewGroup === "excluded" ? "已排除" : "可匯入"}的資料。</p>}</div>
-        <div className={styles.rosterTools}><span>第 {currentPage + 1} / {previewPages} 頁</span><button type="button" className={styles.ghost} disabled={currentPage === 0} onClick={() => setPreviewPage(currentPage - 1)}>上一頁</button><button type="button" className={styles.ghost} disabled={currentPage + 1 >= previewPages} onClick={() => setPreviewPage(currentPage + 1)}>下一頁</button>
-          {previewGroup === "rejected" && result.rejected.length > 0 && <button type="button" className={styles.textButton} onClick={() => setExcluded(current => [...current, ...result.rejected.map(row => ({ sourceRow: row.sourceRow, boothCode: row.boothCode, circleName: row.circleName }))])}>排除全部待修正資料</button>}
-          {(Object.keys(overrides).length > 0 || excluded.length > 0) && <button type="button" className={styles.textButton} onClick={() => { setOverrides({}); setExcluded([]); }}>清除所有手動修改</button>}
+            {boothPreview && boothPreview.rowCount > 0 && boothPreview.multiRowCount > 0 && <div className={styles.boothPreview}>
+              <strong role="status">拆碼預覽：{boothPreview.rowCount} 列 → {boothPreview.boothCount} 攤（{boothPreview.multiRowCount} 列多攤位{boothPreview.invalidRowCount > 0 ? `，${boothPreview.invalidRowCount} 列無法拆分` : ""}）</strong>
+            </div>}
+          </div>
+        </details>
+
+        {boothCodeMode === "single" && listedCodes && <div className={styles.delimitedPrompt} role="status">
+          <span>偵測到 {listedCodes.count} 列在同一格寫了多個代碼（例如「{listedCodes.example}」），目前維持一列一碼，避免誤拆含空白的代碼。</span>
+          <button type="button" className={styles.secondary} onClick={() => { setBoothCodeMode("delimited"); setBoothCodeWidth(""); }}>確認改用分隔符號拆碼</button>
+        </div>}
+        {boothCodeMode === "single" && !listedCodes && suggestedWidth !== null && <div className={styles.delimitedPrompt} role="status">
+          <span>名單可能含連寫合併攤位（例如每 {suggestedWidth} 個字元一碼），請核對原始名單後決定是否拆碼。</span>
+          <button type="button" className={styles.secondary} onClick={() => { setBoothCodeMode("fixed-width"); setBoothCodeWidth(String(suggestedWidth)); }}>改為每 {suggestedWidth} 字元拆碼</button>
+        </div>}
+
+        {mappingTooLarge && <p role="alert" className={styles.issueError}>欄位對應內容過大，請縮短或減少來源檔中的場地／活動日別名。</p>}
+        {prepared && !prepared.ok && <p role="alert" className={styles.issueError}>{prepared.message}</p>}
+
+        {result && <div className={styles.importPreviewSection}>
+          <div className={styles.validationSummary}>
+            <b>預覽結果：{result.rows.length} 筆可匯入 · {result.boothCount} 個攤位代碼</b>
+            <span className={result.rejected.length > 0 ? styles.fieldError : undefined}>{result.rejected.length} 筆待修正</span>
+            {excluded.length > 0 && <span>{excluded.length} 筆已排除</span>}
+          </div>
+          <CrossDayCircles rows={result.rows} detail={detail} />
+          {derived.filter(space => !space.declared).map(space => <p role="alert" className={styles.issueError} key={space.venueSpaceId}>請先在「場館與場地」加入 {space.venueSpaceId}，或展開上方欄位對應修正來源欄位。</p>)}
+          {result.issues.filter(issue => issue.severity === "warning").slice(0, 10).map(issue => <p key={`${issue.code}-${issue.row}`} role="status" className={styles.issueWarning}>{issue.message}</p>)}
+          <div className={styles.previewTabs} role="group" aria-label="預覽資料">
+            <button type="button" aria-pressed={previewGroup === "ready"} onClick={() => { setPreviewGroup("ready"); setPreviewPage(0); }}>可匯入 {result.rows.length}</button>
+            <button type="button" aria-pressed={previewGroup === "rejected"} onClick={() => { setPreviewGroup("rejected"); setPreviewPage(0); }}>待修正 {result.rejected.length}</button>
+            <button type="button" aria-pressed={previewGroup === "excluded"} onClick={() => { setPreviewGroup("excluded"); setPreviewPage(0); }}>已排除 {excluded.length}</button>
+          </div>
+          <div className={`${styles.importPreview} ${styles.previewTable}`}><table><thead><tr><th>來源列</th><th>活動日</th><th>場地</th>{showAreaColumn && <th>展區</th>}<th>攤位</th><th>攤數</th><th>社團</th><th>主辦內部編號</th><th /></tr></thead>
+            <tbody>{previewGroup === "rejected" && result.rejected.slice(start, start + 100).map(row => <RejectedImportRow key={row.sourceRow} row={row} columns={columns} dayOptions={dayOptions} spaceOptions={spaceOptions} requiresArea={showAreaColumn} areaModeByVenueSpace={areaModeByVenueSpace} overrides={overrides[row.sourceRow]}
+              duplicate={result.issues.find(issue => issue.severity === "error" && issue.row === row.sourceRow)?.message ?? null} onCorrect={(field, value) => correct(row.sourceRow, field, value)} onRemove={() => remove(row)} />)}
+            {previewGroup === "ready" && result.rows.slice(start, start + 100).map(row => <tr key={row.sourceRow}><td>{row.sourceRow}</td><td>{days.find(day => day.id === row.dayId)?.label ?? row.dayId}</td><td>{organizerVenueSpaceLabel(catalog, row.venueSpaceId)}</td>{showAreaColumn && <td>{areaModeByVenueSpace[row.venueSpaceId] === "none" || undividedSpaceSet.has(row.venueSpaceId) ? "無分區" : result.areaLabels[row.venueSpaceId]?.[row.areaId] ?? row.areaId}</td>}<td>{row.codes.join("、")}</td><td>{row.codes.length}</td><td>{row.circleName}</td><td>{row.stableKey ?? "—"}</td><td>{flagged.has(row.sourceRow) && <button type="button" className={styles.ghost} onClick={() => remove({ ...row, boothCode: row.codes.join("、") })}>排除</button>}</td></tr>)}
+            {previewGroup === "excluded" && excluded.slice(start, start + 100).map(row => <tr key={row.sourceRow}><td>{row.sourceRow}</td><td colSpan={showAreaColumn ? 3 : 2} /><td>{row.boothCode}</td><td /><td>{row.circleName}</td><td /><td><button type="button" className={styles.ghost} onClick={() => restore(row.sourceRow)}>恢復</button></td></tr>)}
+            </tbody></table>{count === 0 && <p>沒有{previewGroup === "rejected" ? "待修正" : previewGroup === "excluded" ? "已排除" : "可匯入"}的資料。</p>}</div>
+          <div className={styles.rosterTools}><span>第 {currentPage + 1} / {previewPages} 頁</span><button type="button" className={styles.ghost} disabled={currentPage === 0} onClick={() => setPreviewPage(currentPage - 1)}>上一頁</button><button type="button" className={styles.ghost} disabled={currentPage + 1 >= previewPages} onClick={() => setPreviewPage(currentPage + 1)}>下一頁</button>
+            {result.rejected.length > 0 && <button type="button" className={styles.textButton} onClick={() => {
+              setExcluded(current => [...current, ...result.rejected.map(row => ({ sourceRow: row.sourceRow, boothCode: row.boothCode, circleName: row.circleName }))]);
+              setPreviewGroup("ready"); setPreviewPage(0);
+            }}>排除全部待修正資料（{result.rejected.length} 筆）</button>}
+            {(Object.keys(overrides).length > 0 || excluded.length > 0) && <button type="button" className={styles.textButton} onClick={() => { setOverrides({}); setExcluded([]); }}>清除所有手動修改</button>}
+          </div>
+          {detail.import && <p className={styles.issueWarning}>確認後將以這 {result.rows.length} 筆取代目前的 {detail.import.rows.length} 筆名單。</p>}
+          {uncovered.length > 0 && <p className={styles.issueWarning}>{uncovered.join("、")} 未包含在這份檔案中；匯入後將沒有攤位。</p>}
+        </div>}
+
+        <div className={styles.formActions}>
+          <button
+            type="button"
+            disabled={saveFeedback.pending || !metadata}
+            aria-disabled={Boolean(submitBlockedReason) || undefined}
+            onClick={() => {
+              if (submitBlockedReason) {
+                if (mappingIncompleteReason) setMappingOpen(true);
+                else if (result && result.rejected.length > 0) { setPreviewGroup("rejected"); setPreviewPage(0); }
+                return;
+              }
+              void submit();
+            }}
+          >{saveFeedback.pending ? "匯入中…" : detail.import ? "確認取代名單" : "確認匯入名單"}</button>
+          {canBack && <button type="button" className={styles.ghost} disabled={saveFeedback.pending} onClick={() => bytes ? setLeaving(true) : onBack()}>取消</button>}
+          {submitBlockedReason && <span role="status" className={styles.error}>{submitBlockedReason}</span>}
         </div>
-        {detail.import && <p className={styles.issueWarning}>將以 {result.rows.length} 筆取代目前的 {detail.import.rows.length} 筆名單。</p>}
-        {uncovered.length > 0 && <p className={styles.issueWarning}>{uncovered.join("、")} 未包含在這份檔案中；匯入後將沒有攤位。</p>}
       </>}
-      <div className={styles.row}><button type="button" className={styles.secondary} onClick={() => setStep(2)}>上一步</button><button type="button" disabled={!result || !metadata || !mapping || mappingTooLarge || result.rows.length === 0 || derivedBlocked || result.rejected.length > 0} onClick={() => void submit()}>{saveFeedback.pending ? "匯入中…" : detail.import ? "取代名單" : "匯入名單"}</button></div>
-    </>}
     </fieldset>
     <ActionNotice notice={saveFeedback.notice} />
     {committed && !saveFeedback.pending && <button type="button" onClick={leave}>重新讀取名單</button>}
-    {conflict && <p role="alert">名單已被更新，匯入內容仍保留。請返回名單重新讀取，再確認要匯入的內容。</p>}
+    {conflict && <div role="alert" className={styles.conflictBox}>
+      <p>活動資料或名單已被更新，目前選取的檔案、欄位對應與手動修改仍保留。請先讀取最新版本後再確認匯入。</p>
+      <div className={styles.row}>
+        <button type="button" disabled={reloadingConflict} onClick={() => {
+          setReloadingConflict(true);
+          void onChanged().then(() => { setConflict(false); saveFeedback.clear(); })
+            .catch((error) => loadFailed(message(error)))
+            .finally(() => setReloadingConflict(false));
+        }}>{reloadingConflict ? "讀取中…" : "讀取最新版本並繼續"}</button>
+        {canBack && <button type="button" className={styles.ghost} disabled={reloadingConflict} onClick={leave}>放棄並返回已存名單</button>}
+      </div>
+    </div>}
     {leaving && <RosterDialog title="放棄匯入內容？" onClose={() => setLeaving(false)}><p>已儲存的名單不受影響。</p><div className={styles.row}><button type="button" onClick={leave}>放棄並返回名單</button><button type="button" className={styles.secondary} onClick={() => setLeaving(false)}>繼續匯入</button></div></RosterDialog>}
   </section>;
 }
