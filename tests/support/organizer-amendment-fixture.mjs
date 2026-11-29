@@ -23,7 +23,8 @@ export async function amendmentFixture(runner, adjustSnapshot = () => {}) {
     contentUpdatedAt: new Date(now).toISOString(), references, import: { source: { sourceDescription: "主辦名單" }, rows },
     maps: [{ id: "source-map", periodKey: "1", venueSpaceId: "zhengyan-exhibition-area", mapRevision: 1,
       content: { schema: "map-contribution-draft/1", layout: JSON.parse(await readFile("fixtures/events/sample/map.json", "utf8")).layout } }] };
-  adjustSnapshot(snapshot);
+  // A hook that chooses other 場地 resolves their references again.
+  await adjustSnapshot(snapshot, (draft) => catalog.resolveOrganizerReferences(draft, referenceRecords).then((result) => result.snapshot));
   const snapshotJson = JSON.stringify(snapshot);
   const source = { candidateId: "source", candidateVersion: 1, jobId: "published-job", snapshotId: "published-snapshot",
     snapshotJson, approvalHash: hash(snapshotJson), mainCommit: "1".repeat(40), dataCommit: "3".repeat(40), publishedAt: now };
@@ -40,7 +41,7 @@ export async function amendmentFixture(runner, adjustSnapshot = () => {}) {
   const published = { dataCommit: source.dataCommit, catalog: buildOfficialCatalogPayload({ eventId: "event-alpha", event: artifacts.event, official: artifacts.official, evidence }) };
   const baseline = { schema: "organizer-amendment-baseline/1", source: { ...source }, mainCommit: "2".repeat(40),
     pin, event: artifacts.event, official: artifacts.official,
-    grouping: artifacts.grouping, allocations, evidence, draft, references, maps: snapshot.maps };
+    grouping: artifacts.grouping, allocations, evidence, draft, references: snapshot.references, maps: snapshot.maps };
   delete baseline.source.snapshotJson;
   return { now, source, snapshot, baseline, published, registry: { allocations, evidence }, dataFiles, referenceRecords };
 }

@@ -190,6 +190,29 @@ export function normalizeOrganizerAreaName(value: string) {
   return value.normalize("NFKC").trim().replace(/\s+/gu, " ");
 }
 
+/** A draft keys areas per 場地, so every undivided space stores `ALL`, while a
+ * published event lists areas event-wide and each one names exactly one 場地.
+ * An id that more than one space uses is published as `<id>-<venueSpaceId>`;
+ * an id only one space uses is published unchanged, so events that were already
+ * publishable keep their bytes. `draftOf` reads a published id back. */
+export function organizerPublishedAreaIds(assignments: readonly Pick<OrganizerVenueAssignment, "venueSpaceId" | "areaIds">[]) {
+  const spaces = new Map<string, Set<string>>();
+  for (const assignment of assignments) for (const id of assignment.areaIds) {
+    spaces.set(id, (spaces.get(id) ?? new Set()).add(assignment.venueSpaceId));
+  }
+  const publish = (venueSpaceId: string, areaId: string) =>
+    (spaces.get(areaId)?.size ?? 0) > 1 ? `${areaId}-${venueSpaceId}` : areaId;
+  return {
+    publish,
+    draftOf(publishedId: string) {
+      for (const { venueSpaceId, areaIds } of assignments) for (const areaId of areaIds) {
+        if (publish(venueSpaceId, areaId) === publishedId) return { venueSpaceId, areaId };
+      }
+      return null;
+    },
+  };
+}
+
 /** Keep names separate from placement IDs. The candidate version namespaces
  * new numbers so a later import cannot reuse a removed area's map identity. */
 export function createOrganizerAreaNames(

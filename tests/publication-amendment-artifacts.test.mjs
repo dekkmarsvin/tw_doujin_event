@@ -42,6 +42,35 @@ test("settings and roster declarations publish together", async () => {
   assert.equal(reader.placements.find((row) => row.boothCode === "S02" && row.status === "active").circleId, "c-000003");
 });
 
+const FLOOR_1 = "taipei-nangang-exhibition-center-hall-1-1f";
+const FLOOR_4 = "taipei-nangang-exhibition-center-hall-1-4f";
+/** Two 場地 without divisions: each stores `ALL` in the draft. */
+async function twoUndividedSpaces(snapshot, resolveReferences) {
+  const spaces = [FLOOR_1, FLOOR_4];
+  snapshot.draft.venue.assignments = spaces.map((venueSpaceId) => ({ venueId: "taipei-nangang-exhibition-center-hall-1", venueSpaceId, areaIds: ["ALL"], mapTemplate: "SAMPLE", areaMode: "none" }));
+  snapshot.import.rows = snapshot.import.rows.map((row, index) => ({ ...row, venueSpaceId: spaces[index], areaId: "ALL" }));
+  snapshot.maps = spaces.map((venueSpaceId) => ({ ...structuredClone(snapshot.maps[0]), id: `map-${venueSpaceId}`, venueSpaceId }));
+  snapshot.maps[1].content.layout.areaRegions = [{ id: "region-all", areaId: "ALL", color: "mint", points: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }] }];
+  snapshot.references = await resolveReferences(snapshot.draft);
+}
+
+test("several undivided 場地 publish one area each and stay correctable", async () => {
+  const fixture = await amendmentFixture(runner, twoUndividedSpaces);
+  const { event, official } = fixture.baseline;
+  assert.deepEqual(event.venueAssignments.map(({ venueSpaceId, areaIds }) => [venueSpaceId, areaIds]),
+    [[FLOOR_1, [`ALL-${FLOOR_1}`]], [FLOOR_4, [`ALL-${FLOOR_4}`]]]);
+  assert.deepEqual(official.days[0].booths.map(({ codes, areaId }) => [codes[0], areaId]), [["S01", `ALL-${FLOOR_1}`], ["S02", `ALL-${FLOOR_4}`]]);
+  const floor4Map = JSON.parse(fixture.dataFiles.get([...fixture.dataFiles.keys()].find((path) => path.includes(FLOOR_4) && path.endsWith(".json"))));
+  assert.deepEqual(floor4Map.layout.areaRegions.map(({ areaId }) => areaId), [`ALL-${FLOOR_4}`]);
+
+  // A correction reads the published ids back as each 場地's own `ALL`.
+  const { snapshot, source } = await snapshotFor(fixture, [{ kind: "moved", moves: [{ source: "1:S01", to: { dayId: "1", code: "S09", areaId: `ALL-${FLOOR_4}` } }] }]);
+  assert.deepEqual(snapshot.import.rows.map(({ venueSpaceId, areaId, codes }) => [codes[0], venueSpaceId, areaId]).sort(),
+    [["S02", FLOOR_4, "ALL"], ["S09", FLOOR_4, "ALL"]]);
+  const artifacts = await builder.buildApprovedPublicationArtifacts(source);
+  assert.deepEqual(artifacts.official.days[0].booths.map(({ codes, areaId }) => [codes[0], areaId]).sort(), [["S02", `ALL-${FLOOR_4}`], ["S09", `ALL-${FLOOR_4}`]]);
+});
+
 test("settings outside their stored form fail closed", async () => {
   const fixture = await amendmentFixture(runner);
   const { snapshot } = await snapshotFor(fixture, [], "amendment-settings", { name: "測試活動 改名" });

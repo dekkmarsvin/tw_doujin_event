@@ -1,7 +1,7 @@
 import { buildApprovedPublicationArtifacts } from "./publication-artifacts";
 import type { parseEventDataPin } from "./event-data-pin.mjs";
 import { planOrganizerAmendment } from "./organizer-amendment.mjs";
-import { parseOrganizerEventDraft, type OrganizerEventDraft } from "./organizer-event";
+import { organizerPublishedAreaIds, parseOrganizerEventDraft, type OrganizerEventDraft } from "./organizer-event";
 import type { OrganizerNormalizedImportRow } from "./organizer-import";
 import { sha256Hex } from "./portal-crypto";
 import { assertBaselineProvenance, type OrganizerBaselineAdoption } from "./organizer-baseline-adoption";
@@ -40,12 +40,13 @@ export async function readOrganizerAmendmentBaseline(json: string, expectedHash:
 export function planOrganizerAmendmentCandidate(baseline: OrganizerAmendmentBaseline, changes: unknown[], today: () => string) {
   const plan = planOrganizerAmendment({ ...baseline, changes, today });
   const rows: OrganizerNormalizedImportRow[] = [];
+  // Booths carry published area ids; rows keep the draft's per-space ids.
+  const { draftOf } = organizerPublishedAreaIds(baseline.draft.venue.assignments);
   for (const day of plan.official.days) for (const booth of day.booths) {
-    const areaId = booth.areaId ?? baseline.event.areas[0].id;
-    const venue = baseline.draft.venue.assignments.find((assignment) => assignment.areaIds.includes(areaId));
+    const venue = draftOf(booth.areaId ?? baseline.event.areas[0].id);
     if (!venue) throw new Error("修正攤位沒有對應的場地。");
     rows.push({ sourceRow: rows.length + 1, dayId: String(day.day), venueSpaceId: venue.venueSpaceId,
-      areaId, codes: [...booth.codes], circleName: booth.name, stableKey: null, identityGroup: null });
+      areaId: venue.areaId, codes: [...booth.codes], circleName: booth.name, stableKey: null, identityGroup: null });
   }
   if (rows.length > 20_000 || rows.some((row) => row.circleName.length > 200 || row.codes.some((code) => code.length > 80))) {
     throw new Error("修正名單超出既有 20,000 列、社團名稱 200 字或攤位代碼 80 字限制。");

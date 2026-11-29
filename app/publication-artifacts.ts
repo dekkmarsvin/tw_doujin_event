@@ -1,4 +1,4 @@
-import { organizerSourceLabel, parseOrganizerEventDraft, validateOrganizerEventDraft, type OrganizerEventDraft } from "./organizer-event";
+import { organizerPublishedAreaIds, organizerSourceLabel, parseOrganizerEventDraft, validateOrganizerEventDraft, type OrganizerEventDraft } from "./organizer-event";
 import { AmendmentSettingsError, applyAmendmentSettings, normalizeAmendmentSettings, type OrganizerAmendmentSettings } from "./organizer-amendment-settings";
 import { eventDateFields } from "./event-calendar";
 import { publishedEventImage } from "./event-image";
@@ -84,18 +84,21 @@ function referencesMatchBaseline(baseline: OrganizerReferenceSnapshot, current: 
 
 /** Key order is part of the approved bytes: an older snapshot must rebuild the
  * exact event.json it was approved with, so optional fields appear only when set. */
-function snapshotEvent(snapshot: Snapshot, draft: NonNullable<ReturnType<typeof parseOrganizerEventDraft>>, templates: string[], areaIds: string[], dates: string[], officialUrl: string) {
+function snapshotEvent(snapshot: Snapshot, draft: NonNullable<ReturnType<typeof parseOrganizerEventDraft>>, templates: string[], dates: string[], officialUrl: string) {
   const { dateRangeLabel, eventEndsAt } = eventDateFields(dates);
+  const { publish } = organizerPublishedAreaIds(draft.venue.assignments);
+  const areas = draft.venue.assignments.flatMap(({ venueSpaceId, areaIds, areaLabels }) => areaIds.map((id) => ({
+    id: publish(venueSpaceId, id), label: areaLabels && Object.hasOwn(areaLabels, id) ? areaLabels[id] : id, shortLabel: id })));
   return {
     schema: "event-definition/3", id: snapshot.eventId, name: draft.event.name,
     ...(draft.event.aliases?.length ? { aliases: draft.event.aliases } : {}),
     dateRangeLabel,
     dataUpdatedAt: snapshot.contentUpdatedAt, eventEndsAt,
-    mapTemplate: templates[0], areaMode: areaIds.length === 1 ? "single" : "switchable",
+    mapTemplate: templates[0], areaMode: areas.length === 1 ? "single" : "switchable",
     days: draft.event.days.map((day) => ({ id: day.id, label: day.label, dateLabel: day.date })),
-    areas: areaIds.map((id) => { const labels = draft.venue.assignments.find((assignment) => assignment.areaIds.includes(id))?.areaLabels; return { id, label: labels && Object.hasOwn(labels, id) ? labels[id] : id, shortLabel: id }; }),
+    areas,
     organizerAssignments: draft.references!.organizerAssignments, categoryCatalog: draft.references!.categoryCatalog,
-    venueAssignments: draft.venue.assignments.map(({ venueId, venueSpaceId, areaIds }) => ({ venueId, venueSpaceId, areaIds })),
+    venueAssignments: draft.venue.assignments.map(({ venueId, venueSpaceId, areaIds }) => ({ venueId, venueSpaceId, areaIds: areaIds.map((id) => publish(venueSpaceId, id)) })),
     officialData: { adapter: "organizer-import/1", eventUrl: officialUrl,
       boothListUrls: Object.fromEntries(draft.event.days.map((day) => [day.id, officialUrl])) },
     ...(draft.event.image ? { image: publishedEventImage(draft.event.image) } : {}),
@@ -172,11 +175,13 @@ export async function buildApprovedPublicationArtifacts(source: ApprovedArtifact
     const draft = amendment ? applyAmendmentSettings(snapshotDraft, amendment.settings) : snapshotDraft;
     const templates = [...new Set(draft.venue.assignments.map((assignment) => assignment.mapTemplate))];
     if (templates.length !== 1) fail("目前公開活動格式要求所有場地採同一地圖模板。");
-    const areaIds = draft.venue.assignments.flatMap((assignment) => assignment.areaIds);
-    if (!areaIds.length || new Set(areaIds).size !== areaIds.length) fail("各場地的展區必須明確且不可重複。");
     const dates = draft.event.days.map((day) => day.date).sort();
     const officialUrl = new URL(draft.officialSource.url!).href;
-    const event = snapshotEvent(snapshot, draft, templates, areaIds, dates, officialUrl);
+    const event = snapshotEvent(snapshot, draft, templates, dates, officialUrl);
+    const publishedAreaIds = event.areas.map((area) => area.id);
+    if (draft.venue.assignments.some((assignment) => !assignment.areaIds.length)
+      || new Set(publishedAreaIds).size !== publishedAreaIds.length) fail("各場地的展區必須明確且不可重複。");
+    const { publish } = organizerPublishedAreaIds(draft.venue.assignments);
     if (amendment && !sameJson({ ...event, dataUpdatedAt: amendment.baseline.event.dataUpdatedAt },
       amendedBaselineEvent(amendment.baseline.event, amendment.settings))) fail("修正活動定義與已發布基準不符。", "snapshot_mismatch");
     const prefix = `events/${snapshot.eventId}/`;
@@ -195,7 +200,7 @@ export async function buildApprovedPublicationArtifacts(source: ApprovedArtifact
         || row.identityGroup !== (row.stableKey ? `stable:${row.stableKey}` : null)) fail("匯入列與已核准日期、展區或身分連結不符。");
     }
     const official = { schemaVersion: 1, days: draft.event.days.map((day) => ({ day: day.id, url: officialUrl,
-      booths: snapshot.import.rows.filter((row) => row.dayId === day.id).map((row) => ({ codes: row.codes, name: row.circleName, areaId: row.areaId })) })) };
+      booths: snapshot.import.rows.filter((row) => row.dayId === day.id).map((row) => ({ codes: row.codes, name: row.circleName, areaId: publish(row.venueSpaceId, row.areaId) })) })) };
     parseOfficialBoothData(official, event);
     // The snapshot version fixes the grouping rule. Never reinterpret bytes
     // already approved before organizer-reviewed cross-day grouping existed.
@@ -227,8 +232,10 @@ export async function buildApprovedPublicationArtifacts(source: ApprovedArtifact
       const scope = { ...authoring, eventId: snapshot.eventId, periodAliases: [day.id], targetPath: path };
       const checked = validateMapContributionDraft(map.content, scope);
       if (!checked.ok) fail(`核准地圖無效：${checked.problems.map((problem) => problem.message).join("；")}`);
+      const { layout } = checked.content;
+      const areaRegions = layout.areaRegions?.map((region) => ({ ...region, areaId: publish(assignment.venueSpaceId, region.areaId) }));
       inputs.push({ path: prefix + path, content: buildMapCandidate({ scope, draftId: map.id, draftRevision: map.mapRevision,
-        layout: checked.content.layout, previous: null, now: timestamp }).candidate });
+        layout: areaRegions ? { ...layout, areaRegions } : layout, previous: null, now: timestamp }).candidate });
       manifest.push({ periodKey: day.id, venueSpaceId: assignment.venueSpaceId, path });
     }
     if (snapshot.maps.length !== expectedScopes.size) fail("snapshot 含未選取的地圖範圍。");
