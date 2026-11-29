@@ -19,6 +19,7 @@ const SIDES: Record<string, RowNumberingStart> = { 上: "top", 下: "bottom", �
 const OPPOSITE: Record<RowNumberingStart, RowNumberingStart> = { top: "bottom", bottom: "top", left: "right", right: "left" };
 const SIDE_TEXT: Record<RowNumberingStart, string> = { top: "上", bottom: "下", left: "左", right: "右" };
 const CODE = /^(.*?)(\d+)$/;
+const MAX_SEGMENT_BOOTHS = 500;
 
 function parseRange(text: string): { prefix: string; first: string; last: string } | null {
   // "~" is what the prompt asks for; a hyphen is accepted where both halves read as codes.
@@ -52,9 +53,14 @@ export function parseRowPaste(text: string): { segments: PastedSegment[]; errors
       frame = { x, y, width, height };
     }
     const first = Number(range.first), last = Number(range.last);
+    const padding = (first <= last ? range.first : range.last).length;
+    if (formatSlotCode(range.prefix, first, padding) !== range.prefix + range.first || formatSlotCode(range.prefix, last, padding) !== range.prefix + range.last) {
+      errors.push({ line, message: `「${rangeText}」兩端的位數寫法不一致。` }); return;
+    }
+    if (Math.abs(last - first) + 1 > MAX_SEGMENT_BOOTHS) { errors.push({ line, message: `一段最多 ${MAX_SEGMENT_BOOTHS} 攤，請分成幾段。` }); return; }
     segments.push({
       line, label, prefix: range.prefix, first, last, side,
-      padding: (first <= last ? range.first : range.last).length,
+      padding,
       orientation: side === "top" || side === "bottom" ? "vertical" : "horizontal",
       // The first code sits at the named end; the generator wants the lowest number's end.
       numberingStart: first <= last ? side : OPPOSITE[side],
@@ -79,8 +85,8 @@ export function rowPasteReport(segments: readonly PastedSegment[], layout: Event
   const sx = layout.width / source.width, sy = layout.height / source.height;
   for (const segment of segments) {
     if (!segment.frame) continue;
+    if (segment.frame.x + segment.frame.width > source.width + 1 || segment.frame.y + segment.frame.height > source.height + 1) { errors.push({ line: segment.line, message: `座標超出配置圖（${source.width} × ${source.height} 像素）。` }); continue; }
     const frame = { x: segment.frame.x * sx, y: segment.frame.y * sy, width: segment.frame.width * sx, height: segment.frame.height * sy };
-    if (frame.x + frame.width > layout.width + 1 || frame.y + frame.height > layout.height + 1) { errors.push({ line: segment.line, message: `座標超出配置圖（${source.width} × ${source.height} 像素）。` }); continue; }
     const result = generateRowSlotsFromRect({
       label: segment.label, frame, orientation: segment.orientation, numberingStart: segment.numberingStart,
       slotCount: Math.abs(segment.last - segment.first) + 1, codePrefix: segment.prefix,

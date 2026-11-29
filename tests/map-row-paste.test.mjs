@@ -52,3 +52,11 @@ test("an outline drawn on the plan is written back into its line", () => {
   const text = setPasteLineFrame("A A01~A05 上\nB B01~B05 下 1 2 3 4", 2, { x: 10.4, y: 20.6, width: 30, height: 40 });
   assert.equal(text, "A A01~A05 上\nB B01~B05 下 10 21 30 40");
 });
+
+test("an oversized range, mismatched padding or a frame past the plan edge fails only its own line", () => {
+  const { segments, errors } = parseRowPaste("A A1~A5000000000 左 0 0 100 20\nB B9~B010 左 0 0 40 20\nC C9~C10 左 0 0 40 20\nD D1~D2 左 1900 0 110 20");
+  assert.deepEqual(errors.map(error => error.line), [1, 2]);
+  const built = rowPasteReport(segments, createBlankEventMapLayout("FREEFORM", 200, 400), { width: 2000, height: 4000 });
+  assert.deepEqual(built.errors.map(error => error.line), [4]);
+  assert.deepEqual(built.report.layout.rows[0].slots.map(slot => slot.code), ["C9", "C10"]);
+});

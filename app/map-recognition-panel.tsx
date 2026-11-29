@@ -40,6 +40,8 @@ export default function MapRecognitionPanel({ active, layout, authoring, backgro
   const [unframed, setUnframed] = useState<PastedSegment[]>([]);
   const [framing, setFraming] = useState<PastedSegment | null>(null);
   const [frameDraft, setFrameDraft] = useState<MapRect | null>(null);
+  // The text the current preview was built from; editing it retires that preview.
+  const [pasteBuilt, setPasteBuilt] = useState<string | null>(null);
   const [wasActive, setWasActive] = useState(active);
   const worker = useRef<Worker | null>(null);
   const pendingApply = useRef(false);
@@ -51,7 +53,7 @@ export default function MapRecognitionPanel({ active, layout, authoring, backgro
   const itemButtons = useRef(new Map<string, HTMLButtonElement>());
   const checklist = useRef<HTMLDivElement | null>(null);
   const cancel = () => { generation.current++; worker.current?.terminate(); worker.current = null; setBusy(false); };
-  const invalidate = () => { cancel(); pendingApply.current = false; setPreview(null); setSelected([]); setFocus(null); setMessage(""); setApplyMessage(""); };
+  const invalidate = () => { cancel(); pendingApply.current = false; setPreview(null); setSelected([]); setFocus(null); setMessage(""); setApplyMessage(""); setFraming(null); setFrameDraft(null); setPasteBuilt(null); };
   if (wasActive !== active) {
     setWasActive(active); setApplyMessage("");
   }
@@ -108,7 +110,7 @@ export default function MapRecognitionPanel({ active, layout, authoring, backgro
   const locateItem = (key: string) => {
     const button = itemButtons.current.get(key), container = checklist.current;
     if (!button || !container) return;
-    setFocus(key);
+    setFocus(key); setFraming(null);
     // Scroll only the checklist. scrollIntoView would also move the entire
     // Organizer page and take the source image away from the reader.
     const target = button.getBoundingClientRect(), box = container.getBoundingClientRect();
@@ -147,16 +149,17 @@ export default function MapRecognitionPanel({ active, layout, authoring, backgro
    * against the current map and adopted in batches the same way. */
   const buildPaste = (text: string) => {
     if (!source || busy) return;
-    invalidate(); setSelecting(false); setFraming(null); setFrameDraft(null);
+    invalidate(); setSelecting(false);
     const parsed = parseRowPaste(text);
     const built = rowPasteReport(parsed.segments, layout, { width: source.naturalWidth, height: source.naturalHeight });
     setPasteErrors([...parsed.errors, ...built.errors].sort((a, b) => a.line - b.line));
     setUnframed(built.unframed);
-    if (built.report) { setPreview({ base: layout, report: built.report, adopted: [] }); setMessage("請逐段核對位置與編號方向，再勾選採用。"); }
+    if (built.report) { setPreview({ base: layout, report: built.report, adopted: [] }); setPasteBuilt(text); setMessage("請逐段核對位置與編號方向，再勾選採用。"); }
     else if (!parsed.segments.length && !parsed.errors.length) setMessage("請先貼上排段。");
   };
   const copyPrompt = () => {
     if (!source) return;
+    if (!navigator.clipboard) { setMessage("無法存取剪貼簿，請改用支援的瀏覽器。"); return; }
     navigator.clipboard.writeText(rowPastePrompt({ width: source.naturalWidth, height: source.naturalHeight }, boothCodes))
       .then(() => setMessage("已複製提示詞。連同配置圖一起交給 LLM，再把回覆貼到下方。"), () => setMessage("無法存取剪貼簿，請改用支援的瀏覽器。"));
   };
@@ -206,7 +209,11 @@ export default function MapRecognitionPanel({ active, layout, authoring, backgro
       <details><summary>貼上排段</summary>
         <p>每行一段攤位：排標籤、起始代碼~結束代碼、起始代碼所在的一端（上下左右），可再加外框 x y 寬 高（配置圖像素）。例：A A17~A32 上 120 360 24 220。可先複製提示詞，連同配置圖交給 LLM 標記。</p>
         <div className={styles.controls}><button type="button" disabled={!source} onClick={copyPrompt}>複製提示詞</button></div>
-        <label>排段<textarea value={pasteText} rows={6} spellCheck={false} onChange={event => setPasteText(event.target.value)} /></label>
+        <label>排段<textarea value={pasteText} rows={6} spellCheck={false} onChange={event => {
+          // Line numbers and the preview belong to the text they were built from.
+          if (pasteBuilt !== null) invalidate();
+          setPasteText(event.target.value); setUnframed([]); setPasteErrors([]); setFraming(null); setFrameDraft(null);
+        }} /></label>
         <div className={styles.controls}><button type="button" disabled={!source || busy || !pasteText.trim()} onClick={() => buildPaste(pasteText)}>建立預覽</button></div>
         {!!pasteErrors.length && <ul className={styles.pasteErrors}>{pasteErrors.map(error => <li key={`${error.line}-${error.message}`}>第 {error.line} 行：{error.message}</li>)}</ul>}
         {!!unframed.length && <div><p>這些行沒有外框，請在下方配置圖框出整段攤位：</p>
@@ -248,7 +255,7 @@ export default function MapRecognitionPanel({ active, layout, authoring, backgro
         {report && <div ref={checklist} className={styles.checklist}>
           <p>已配對 {matchedRows.length} 排 · {matchedRows.reduce((n, row) => n + row.slots.length, 0)} 攤{provisionalSlots > 0 ? ` · 未配對 ${provisionalSlots} 格` : ""} · 已勾選 {selected.length} 項 · 已採用 {preview?.adopted.length ?? 0} 項</p><p>只加入勾選項目；既有攤位與設施會保留。</p>
           {candidates.map(item => { const key = recognitionChoiceKey(item.choice), conflict = conflicts.get(key), state = itemState(key); return <div key={key} className={styles.item} data-choice={key} data-review-state={state} data-focused={focus === key || undefined}>
-            <div><button ref={node => { if (node) itemButtons.current.set(key, node); else itemButtons.current.delete(key); }} type="button" aria-pressed={focus === key} onClick={() => { setSelecting(false); setFocus(key); }}>查看 {item.title}</button><label><input type="checkbox" disabled={!!conflict || state === "adopted"} aria-label={`已核對 ${item.title}`} aria-describedby={`${id}-${key}${conflict ? ` ${id}-${key}-error` : ""}`} checked={state === "adopted" || selected.includes(key)} onChange={event => { setApplyMessage(""); setSelected(event.target.checked ? [...selected, key] : selected.filter(value => value !== key)); }} />已核對</label><span id={`${id}-${key}`} className={styles.state}>{state === "adopted" ? "✓ " : ""}{stateLabel[state]}</span></div>
+            <div><button ref={node => { if (node) itemButtons.current.set(key, node); else itemButtons.current.delete(key); }} type="button" aria-pressed={focus === key} onClick={() => { setSelecting(false); setFraming(null); setFocus(key); }}>查看 {item.title}</button><label><input type="checkbox" disabled={!!conflict || state === "adopted"} aria-label={`已核對 ${item.title}`} aria-describedby={`${id}-${key}${conflict ? ` ${id}-${key}-error` : ""}`} checked={state === "adopted" || selected.includes(key)} onChange={event => { setApplyMessage(""); setSelected(event.target.checked ? [...selected, key] : selected.filter(value => value !== key)); }} />已核對</label><span id={`${id}-${key}`} className={styles.state}>{state === "adopted" ? "✓ " : ""}{stateLabel[state]}</span></div>
             <small>{item.detail}</small>{conflict && <p id={`${id}-${key}-error`} className={styles.error}>{conflict}</p>}
           </div>; })}
         </div>}
