@@ -125,7 +125,7 @@
 .eventButton small, .eventActive small, .muted { color: var(--muted); font-size: 12px; font-weight: 600; }
 
 .workspace { min-width: 0; padding: 22px 24px 64px; }
-.dialogBackdrop { position: fixed; z-index: 20; inset: 0; display: grid; place-items: center; padding: 24px; background: #202a355c; }
+.dialogBackdrop { position: fixed; z-index: 60; inset: 0; display: grid; place-items: center; padding: 24px; background: #202a355c; }
 .navigationDialog { width: min(430px, 100%); border: 1px solid var(--line); border-radius: 12px; padding: 24px; background: var(--surface); box-shadow: 0 28px 80px #11182033; }
 .navigationDialog h3 { margin: 0; font-size: 17px; }
 .navigationDialog p { margin: 8px 0 20px; color: var(--muted); font-size: 14px; line-height: 1.6; }
@@ -135,28 +135,39 @@
 .workspaceHead h2 { font-size: 20px; line-height: 1.2; letter-spacing: .02em; }
 .contextLine { margin: 0 0 3px !important; color: var(--muted) !important; font-size: 12px !important; font-weight: 700; }
 .version { border: 1px solid var(--line); border-radius: 7px; padding: 6px 9px; color: var(--muted); font-family: "Geist Mono", ui-monospace, monospace; font-size: 12px; font-weight: 700; letter-spacing: .06em; }
-.workspaceGrid { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 18px; align-items: start; }
+.workspaceSingle { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 .workspaceMain { min-width: 0; }
-/* Finishing the basic settings: what happened and where the rest of the work
-   is now, above the section the reader was brought to. */
-.handoff { margin-bottom: 14px; border: 1px solid #b8d8ca; border-radius: 9px; padding: 10px 14px; background: var(--success-soft); color: var(--success); }
-.handoff strong { font-size: 14px; }
-.handoff p { margin: 3px 0 0; font-size: 14px; line-height: 1.6; }
-/* The guided station stands alone: the six-section rail belongs to work the
-   reader has not reached yet, and its N/6 contradicts the N/3 in front of
-   them (#221). */
-.guidedOnly { display: grid; grid-template-columns: minmax(0, 1fr); }
-/* The day id and label are still editable, but they are not what the reader
-   came to answer: the date is (#221 2.2). */
+.progressHeader { border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; background: var(--surface); display: grid; gap: 12px; }
+.progressTopRow { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.progressMeta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; font-size: 13px; }
+.progressMeta strong { font-size: 14px; }
+.progressMeta span { color: var(--muted); font-size: 12px; }
+.progressActions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.blockerMenu { position: relative; }
+.blockerMenu > summary { list-style: none; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 6px 12px; border: 1px solid #edc5bf; border-radius: 7px; background: var(--danger-soft); color: var(--danger); font-size: 13px; font-weight: 700; }
+.blockerMenu > summary::-webkit-details-marker { display: none; }
+.blockerMenu > summary:hover { border-color: #d59a90; }
+.blockerPopover { position: absolute; z-index: 25; top: calc(100% + 6px); right: 0; width: min(380px, calc(100vw - 48px)); max-height: 64vh; overflow: auto; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); box-shadow: 0 12px 36px #202a3526; }
+.blockerPopover p { margin: 8px 0 0; color: var(--muted); font-size: 12px; }
+.progressActions .nextAction { width: auto; margin: 0; white-space: nowrap; }
+
+.steps { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; list-style: none; background: var(--paper); }
+.steps li + li { border-left: 1px solid var(--line); }
+.steps button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 56px; padding: 8px 10px !important; border: 0 !important; border-radius: 0 !important; background: transparent !important; color: var(--ink) !important; text-align: left; }
+.steps button:hover { background: var(--surface) !important; }
+.steps button[aria-current="step"] { background: var(--ink) !important; color: var(--surface) !important; }
+.steps button > span:last-child { display: grid; gap: 2px; min-width: 0; }
+.steps button strong { font-size: 13px; font-weight: 800; line-height: 1.25; }
+.steps small { color: var(--muted); font-size: 12px; font-weight: 600; line-height: 1.25; }
+.steps small[data-state="complete"] { color: var(--success); }
+.steps small[data-state="needs_attention"] { color: var(--danger); }
+.steps button[aria-current="step"] small { color: inherit; opacity: .9; }
+.stepNumber { display: grid; flex: 0 0 22px; height: 22px; place-items: center; border: 1px solid currentColor; border-radius: 50%; font-family: "Geist Mono", ui-monospace, monospace; font-size: 12px; }
+
 .dayAdvanced { grid-column: 1 / -1; }
 .dayAdvanced summary { color: var(--muted); font-size: 12px; cursor: pointer; }
 .dayAdvanced > label { margin-top: 8px; }
-/* The way out of a required column nobody can fill lives in another section,
-   so it is offered where the problem is met (#294). */
 .mappingEscape { grid-column: 1 / -1; color: var(--muted); font-size: 12px; line-height: 1.6; }
-/* Necessary explanation, not decoration: the three words are near-synonyms in
-   everyday Chinese and the glossary that tells them apart is written for
-   developers (#298). */
 .layerGuide { margin: 0 0 14px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 9px; background: var(--paper); }
 .layerGuide summary { font-size: 14px; font-weight: 600; cursor: pointer; }
 .layerGuide p, .layerGuide li { color: var(--muted); font-size: 12px; line-height: 1.7; }
@@ -165,35 +176,8 @@
 .layerGuide table { width: 100%; margin-top: 10px; border-collapse: collapse; font-size: 12px; }
 .layerGuide th, .layerGuide td { padding: 5px 7px; border-bottom: 1px solid var(--line); text-align: left; }
 .layerGuide th { color: var(--muted); font-weight: 600; }
-
-.steps { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); margin: 0 0 18px; padding: 0; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; list-style: none; background: var(--surface); }
-.steps li + li { border-left: 1px solid var(--line); }
-.steps button { display: flex; align-items: center; gap: 7px; width: 100%; min-height: 58px; padding: 8px !important; border: 0 !important; border-radius: 0 !important; background: transparent !important; color: var(--muted) !important; text-align: left; }
-.steps button:hover { background: var(--paper) !important; }
-.steps button[aria-current="step"] { background: var(--ink) !important; color: var(--surface) !important; }
-.steps button > span:last-child { display: grid; gap: 2px; }
-.steps small { color: inherit; font-size: 12px; font-weight: 600; }
-.stepNumber, .guidedSteps button > span:first-child { display: grid; flex: 0 0 22px; height: 22px; place-items: center; border: 1px solid currentColor; border-radius: 50%; font-family: "Geist Mono", ui-monospace, monospace; font-size: 12px; }
-
 .guideBanner { display: flex; align-items: center; justify-content: space-between; gap: 18px; margin-bottom: 14px; border: 1px solid var(--line); border-radius: 9px; padding: 12px 14px; background: var(--map-paper); }
 .guideBanner p { margin: 3px 0 0; color: var(--muted); font-size: 12px; }
-.guidedStation { min-width: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); overflow: hidden; }
-.guidedHead { padding: 20px 22px 16px; border-bottom: 1px solid var(--line); }
-.guidedHead h3 { font-size: 14px; }
-.guidedHead p { max-width: 65ch; margin: 5px 0 0; color: var(--muted); font-size: 14px; line-height: 1.65; }
-.progressText { display: grid; min-width: 126px; gap: 6px; color: var(--ink); font-size: 12px; text-align: right; }
-.progressText progress { width: 126px; height: 6px; border: 0; border-radius: 5px; overflow: hidden; background: var(--line); accent-color: var(--coral); }
-.progressText progress::-webkit-progress-bar { background: var(--line); }
-.progressText progress::-webkit-progress-value { background: var(--coral); }
-.progressText progress::-moz-progress-bar { background: var(--coral); }
-.guidedSteps { display: grid; grid-template-columns: repeat(3, 1fr); margin: 0; padding: 0; border-bottom: 1px solid var(--line); list-style: none; }
-.guidedSteps li + li { border-left: 1px solid var(--line); }
-.guidedSteps button { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 62px; border: 0 !important; border-radius: 0 !important; background: transparent !important; color: var(--muted) !important; text-align: left; }
-.guidedSteps button[aria-current="step"] { background: var(--map-paper) !important; color: var(--ink) !important; }
-.guidedSteps button > span:last-child { display: grid; gap: 2px; }
-.guidedSteps small { color: inherit; font-size: 12px; font-weight: 600; }
-.guidedForm { border: 0 !important; border-radius: 0 !important; }
-.exploreRow { display: flex; align-items: center; gap: 12px; padding: 0 22px 20px; color: var(--muted); font-size: 12px; }
 
 .panel { min-width: 0; border: 1px solid var(--line); border-radius: 12px; padding: 22px; background: var(--surface); }
 .panel h3 { font-size: 14px; }
@@ -240,23 +224,8 @@
 .taskIssues { margin-top: 18px; border: 1px solid #edc5bf; border-radius: 9px; padding: 8px 12px; background: var(--danger-soft); }
 .taskIssues p { margin: 4px 0; color: var(--danger); }
 
-.readiness { position: sticky; top: 18px; border: 1px solid var(--line); border-radius: 12px; padding: 16px; background: var(--surface); }
-.readiness h3 { font-size: 14px; }
-.readiness h4 { font-size: 14px; }
-.readinessHead { align-items: center; }
-.readinessHead strong { font-family: "Geist Mono", ui-monospace, monospace; font-size: 14px; }
-.readiness > p { color: var(--muted); font-size: 12px; line-height: 1.5; }
-.nextAction { width: 100%; margin: 6px 0 12px; text-align: left; }
-.readinessList { display: grid; border-top: 1px solid var(--line); }
-.readinessList button { display: flex; justify-content: space-between; gap: 8px; width: 100%; border: 0 !important; border-bottom: 1px solid var(--line) !important; border-radius: 0 !important; padding: 9px 0 !important; background: transparent !important; color: var(--ink) !important; text-align: left; }
-.readinessList small { color: var(--muted); font-size: 12px; }
-.readinessList small[data-state="complete"] { color: var(--success); }
-.readinessList small[data-state="needs_attention"] { color: var(--danger); }
-/* Where the reader is, by shape as well as tint: the bar survives a screen
-   that flattens the background. */
-.readinessList button[aria-current="page"] { margin: 0 -8px; width: calc(100% + 16px); padding: 9px 8px !important; background: var(--map-paper) !important; box-shadow: inset 3px 0 0 var(--ink); }
-.blockerList { margin-top: 16px; }
 .blockerList button { display: grid; width: 100%; gap: 3px; margin-top: 7px; border: 1px solid var(--line) !important; padding: 9px !important; background: var(--paper) !important; color: var(--ink) !important; text-align: left; }
+.blockerList button:first-child { margin-top: 0; }
 .blockerList button:hover { border-color: #aeb6b3 !important; }
 .blockerList strong { font-size: 12px; }
 .blockerList span { color: var(--muted); font-size: 12px; line-height: 1.45; }
@@ -346,10 +315,19 @@
 .areaNames label { display: grid; grid-template-columns: minmax(48px, 100px) minmax(160px, 320px); align-items: center; gap: 12px; margin: 8px 0; }
 .areaNames input { width: 100%; }
 .importWizard .row { flex-wrap: wrap; }
-.importSteps { display: flex; flex-wrap: wrap; gap: 10px 28px; list-style: none; margin: 18px 0; padding: 0; color: var(--muted); font-size: 14px; }
-.importSteps li { padding: 9px 0; border-bottom: 2px solid transparent; }
-.importSteps li[aria-current="step"] { border-color: var(--ink); color: var(--ink); font-weight: 700; }
-.importFileFields { display: flex; flex-wrap: wrap; align-items: start; gap: 16px; margin: 20px 0; }
+.importMappingAccordion { margin: 14px 0; border: 1px solid var(--line); border-radius: 9px; background: var(--paper); overflow: hidden; }
+.importMappingAccordion > summary { list-style: none; cursor: pointer; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 11px 14px; font-size: 14px; }
+.importMappingAccordion > summary::-webkit-details-marker { display: none; }
+.importMappingAccordion > summary em { font-style: normal; }
+.importMappingAccordion > summary small { color: var(--muted); font-size: 12px; font-weight: 400; }
+.accordionHint { color: var(--muted); font-size: 12px; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+.importMappingBody { padding: 0 14px 14px; border-top: 1px solid var(--line); background: var(--surface); }
+.scopeDefaultBar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); font-size: 13px; }
+.importPreviewSection { margin-top: 16px; }
+.delimitedPrompt { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin: 12px 0; padding: 10px 14px; border: 1px solid #e7d4aa; border-radius: 9px; background: #fff9eb; color: #795818; font-size: 13px; }
+.conflictBox { display: grid; gap: 10px; margin-top: 12px; padding: 12px 14px; border: 1px solid #edc5bf; border-radius: 9px; background: var(--danger-soft); color: var(--danger); }
+.conflictBox p { margin: 0; color: var(--danger); }
+.importFileFields { display: flex; flex-wrap: wrap; align-items: start; gap: 16px; margin: 16px 0; }
 .importFileFields label:first-child { flex: 0 1 400px; }
 .importFileFields label:nth-child(2) { width: 200px; }
 .importFileFields label:nth-child(3) { width: 90px; }
@@ -386,16 +364,7 @@
 .excludedRow td { opacity: .6; }
 .rowAction { width: 1%; white-space: nowrap; }
 .rowAction button { padding: 4px 9px !important; font-size: 12px; }
-.mapPanel { padding: 18px; }
-.mapToolbar { display: grid; grid-template-columns: 1fr 1fr auto auto 1.2fr; gap: 10px; align-items: end; margin: 18px 0; }
-.fileButton { border: 1px solid var(--line); border-radius: 7px; padding: 9px 11px; background: var(--surface); color: var(--ink); cursor: pointer; }
-.fileButton input { display: none; }
-.fileButton:has(input:disabled) { cursor: not-allowed; opacity: .46; }
-.mapToolbarNotice { grid-column: 1 / -1; }
-.mapToolbarNotice:empty { display: none; }
-.mapTabs { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 14px; }
-.mapTabs button { display: grid; gap: 3px; }
-.mapTabs small { font-weight: 400; opacity: .75; }
+.mapWorkspaceSection { min-width: 0; display: grid; gap: 10px; }
 .validationSummary, .statusBoard { display: flex; gap: 18px; margin: 18px 0; border: 1px solid var(--line); border-radius: 9px; padding: 12px; background: var(--paper); }
 .statusBoard { display: grid; grid-template-columns: 130px 1fr; }
 .statusBoard span { color: var(--muted); }

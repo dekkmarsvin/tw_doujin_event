@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type Ref, type ChangeEvent, type FocusEvent, type KeyboardEvent, type PointerEvent } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref, type ChangeEvent, type FocusEvent, type KeyboardEvent, type PointerEvent } from "react";
 import { resolveMapLandmarkKind, scaleEventMapLayout, MAP_ACCESS_DIRECTIONS, MAP_ACCESS_KINDS, MAP_AREA_COLORS, MAP_SERVICE_POINT_KINDS, MAP_SERVICE_POINT_LABEL_LIMIT, type MapAccessKind, type MapAreaColor, type MapPoint, type MapServicePoint, type MapServicePointKind, type BoothRow, type BoothSlot, type EventMapLayout, type MapAccessDirection, type MapLandmarkKind, type MapOrientation, type MapRect, type MapRowLabelSide } from "./event-map";
 import { clamp, confirmedDraftSlots, contiguousSegment, defaultNumberingStart, formatSlotCode, frameNumbering, generateRowSlots, generateRowSlotsFromRect, inferRowFromAnchors, rectFromDrag, resizeRectFromCorner, resizeRectUniformly, rowOrientationFromEndpoints, segmentSlotRects, snapRectToAdjacentRects, type ResizeCorner, type RowAnchor, type RowDefinition, type RowDraft, type RowFrameDefinition, type RowNumberingStart, type SnapGuide } from "./map-layout-editor-geometry";
 import { alignBoxesToEdge, isPointSelection, appendRowSegment, applySelectionBoxes, applySlotMerge, autoArrangeBoxes, boundingBox, boxFor, mergeSelections, planSelectedSegmentEdges, planSlotMerge, rectFor, removeSelectionsFrom, resolveSelectionBoxes, scaleBoxesIntoBox, selectionKey, selectionSetKey, selectionsWithinBox, slotSelections, snapTargetsOutsideSelection, toggleSelection, translateBoxesWithin, type AlignEdge, type Selection } from "./map-layout-editor-selection";
@@ -75,6 +75,10 @@ export type MapEditorFocusTarget = { kind: "slot" | "landmark"; ref: string; non
 type Props = {
   layout: EventMapLayout;
   title?: string;
+  headerTabs?: ReactNode;
+  planMenu?: ReactNode;
+  nextAction?: ReactNode;
+  overlay?: ReactNode;
   save?: MapEditorSave;
   saveButtonRef?: Ref<HTMLButtonElement>;
   backgroundImageUrl?: string;
@@ -237,7 +241,7 @@ function findFocusSelection(layout: EventMapLayout, target: MapEditorFocusTarget
 
 type EditorSnapshot = { layout: EventMapLayout; authoring: MapAuthoringState };
 
-export default function MapLayoutEditor({ layout, title, save, saveButtonRef, authoring = EMPTY_MAP_AUTHORING, backgroundImageUrl, recognitionEnabled = false, recognitionPaused = false, focusTarget, scope, areaLabels = {}, onChange }: Props) {
+export default function MapLayoutEditor({ layout, title, headerTabs, planMenu, nextAction, overlay, save, saveButtonRef, authoring = EMPTY_MAP_AUTHORING, backgroundImageUrl, recognitionEnabled = false, recognitionPaused = false, focusTarget, scope, areaLabels = {}, onChange }: Props) {
   const areaName = (id: string) => Object.hasOwn(areaLabels, id) ? areaLabels[id] : id;
   const [preferences, setPreferences] = useState(() => readMapEditorPreferences(mapEditorPreferenceStorage()));
   // Held in a ref as well as in state: the pointer handler below runs on the
@@ -351,7 +355,13 @@ export default function MapLayoutEditor({ layout, title, save, saveButtonRef, au
   const [rowErrors, setRowErrors] = useState<string[]>([]);
   const [band, setBand] = useState<MapRect | null>(null);
   const [toolGroup, setToolGroup] = useState<string | null>(null);
-  const [rosterOpen, setRosterOpen] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const facilityMenuRef = useRef<HTMLDetailsElement | null>(null);
+  const moreMenuRef = useRef<HTMLDetailsElement | null>(null);
+  const closeMenus = () => {
+    if (facilityMenuRef.current) facilityMenuRef.current.open = false;
+    if (moreMenuRef.current) moreMenuRef.current.open = false;
+  };
   const [copyDraft, setCopyDraft] = useState<{ base: EventMapLayout; selection: string; count: string; gap: string; direction: CopyDirection; sequence: "alphabet" | "branches" | "custom"; start: string; custom: string } | null>(null);
   if (copyDraft && (copyDraft.base !== layout || copyDraft.selection !== selectionSetKey(selections))) setCopyDraft(null);
   const copyItems = slotSelections(selections);
@@ -361,7 +371,7 @@ export default function MapLayoutEditor({ layout, title, save, saveButtonRef, au
   const copyLimit = copyDraft && copyDraft.sequence !== "custom" ? copyRowLimitError(copyDraft.sequence, copyDraft.start, Number(copyDraft.count)) : null;
   const copyPreview = copyDraft && copySource ? copyLimit ? { ok: false as const, rows: [] as BoothRow[], error: copyLimit } : planRowCopies(copySource, layout, { count: Number(copyDraft.count), gap: copyDraft.gap.trim() ? Number(copyDraft.gap) : NaN, labels: copyLabels, direction: copyDraft.direction }) : null;
   const copyCountValid = !!copyDraft && !copyLimit && Number.isInteger(Number(copyDraft.count)) && Number(copyDraft.count) >= 1 && Number(copyDraft.count) <= 100;
-  const inspectorOpen = !!(selections.length || rowForm || slotDrawForm || shapeTool || selectedGuide || selectedAreaRegion || copyDraft || ["areas", "guides", "background"].includes(toolGroup ?? ""));
+  const hasActiveInspector = !!(selections.length || rowForm || slotDrawForm || shapeTool || selectedGuide || selectedAreaRegion || copyDraft || ["areas", "guides", "background"].includes(toolGroup ?? ""));
   const drag = useRef<DragState | null>(null);
   const editorRef = useRef<HTMLElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
@@ -530,7 +540,7 @@ export default function MapLayoutEditor({ layout, title, save, saveButtonRef, au
   useEffect(() => {
     const handleShortcut = (event: globalThis.KeyboardEvent) => {
       const target = event.target as Element | null;
-      if (!target || save?.busy || !editorRef.current?.closest("dialog")?.contains(target)) return;
+      if (!target || save?.busy || Boolean(overlay) || target.closest('[role="dialog"]') || !editorRef.current?.closest("dialog")?.contains(target)) return;
       if (event.code === "Space" && target === svgRef.current) {
         event.preventDefault();
         holdSpace(true);
@@ -1600,10 +1610,13 @@ export default function MapLayoutEditor({ layout, title, save, saveButtonRef, au
    * controls, and rubber-band selection would stay unavailable. */
   const toggleRowForm = () => {
     const next = rowForm ? null : blankRowForm(layout);
+    closeMenus();
     cancelPlacement();
+    setToolGroup(null);
     setSelections([]);
     setSelectedGuideId(null);
     setRowForm(next);
+    if (next) setSidebarOpen(true);
   };
 
   /** These fields describe the next placement. Existing segments have their
@@ -1619,11 +1632,35 @@ export default function MapLayoutEditor({ layout, title, save, saveButtonRef, au
   const toggleSlotDrawForm = () => {
     const rowLabel = selection?.kind === "slot" ? layout.rows[selection.rowIndex]?.label ?? "" : layout.rows.at(-1)?.label ?? "";
     const next: SlotDrawFormState | null = slotDrawForm ? null : { rowLabel, code: initialSlotCode(layout, rowLabel), orientation: "vertical" };
+    closeMenus();
     cancelPlacement();
+    setToolGroup(null);
     setSelections([]);
     setSelectedGuideId(null);
     setSlotDrawForm(next);
+    if (next) setSidebarOpen(true);
   };
+
+  const clearInspectorToRoster = () => {
+    closeMenus();
+    cancelPlacement();
+    setSelections([]);
+    setSelectedGuideId(null);
+    setSelectedAreaRegionId("");
+    setCopyDraft(null);
+    setSharedEdgeDraft(null);
+    setToolGroup(null);
+  };
+
+  useEffect(() => {
+    const onPointerDown = (event: globalThis.PointerEvent) => {
+      const target = event.target as Node | null;
+      if (facilityMenuRef.current?.open && target && !facilityMenuRef.current.contains(target)) facilityMenuRef.current.open = false;
+      if (moreMenuRef.current?.open && target && !moreMenuRef.current.contains(target)) moreMenuRef.current.open = false;
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, []);
 
   // 打字途中改寫輸入框的值會吃掉空白，也會打斷輸入法的組字；離開欄位時才去頭尾空白。
   const trimmedField = (value: string, onValue: (next: string) => void) => ({
@@ -1667,56 +1704,101 @@ export default function MapLayoutEditor({ layout, title, save, saveButtonRef, au
 
   const numberField = (label: string, value: number, onValue: (value: number) => void, disabled = false) => <label><span>{label}</span><input type="number" step="0.1" disabled={disabled} value={Number(value.toFixed(2))} onChange={(event) => { const next = Number(event.target.value); if (Number.isFinite(next)) onValue(next); }} /></label>;
 
-  return <MapEditorSurface title={title} save={save} saveButtonRef={saveButtonRef}><section ref={editorRef} className={styles.editor} aria-label="活動地圖編輯器">
+  const facilityMenuActive = Boolean((facilityTool && facilityTool !== "note") || shapeTool);
+  const moreMenuActive = Boolean(facilityTool === "note" || pathTool || areaTool || guideTool || ["areas", "guides", "background", "recognition"].includes(toolGroup ?? ""));
+
+  const headerActions = <>
+    {planMenu}
+    <div className={styles.historyGroup} role="group" aria-label="編輯復原與重做">
+      <button type="button" aria-label="復原上一步編輯" title="復原 (Ctrl+Z)" disabled={!canUndo} onClick={undo}>復原</button>
+      <button type="button" aria-label="重做已復原的編輯" title="重做 (Ctrl+Y)" disabled={!canRedo} onClick={redo}>重做</button>
+    </div>
+  </>;
+
+  return <MapEditorSurface title={title} headerTabs={headerTabs} headerActions={headerActions} nextAction={nextAction} overlay={overlay} save={save} saveButtonRef={saveButtonRef}><section ref={editorRef} className={styles.editor} aria-label="活動地圖編輯器" inert={Boolean(overlay) || undefined}>
     <div className={styles.editingBody} inert={save?.busy || undefined}>
-    <div className={styles.toolRail} aria-label="地圖工具">
-      <button type="button" aria-pressed={!placementTool && !areaTool && !shapeTool && !pathTool && !toolGroup} onClick={() => changeToolGroup(null)}><UiIcon name="locate" />選取</button>
-      {([['booths', '攤位'], ['facilities', '設施'], ['annotations', '註記'], ['areas', '區域'], ['guides', '輔助線'], ['background', '底圖與畫布']] as const).map(([group, label]) => <button type="button" key={group} aria-expanded={toolGroup === group} onClick={() => changeToolGroup(toolGroup === group ? null : group)}>{label}</button>)}
-      {recognitionEnabled && backgroundImageUrl && <button type="button" aria-expanded={toolGroup === "recognition"} onClick={() => changeToolGroup(toolGroup === "recognition" ? null : "recognition")}>辨識（實驗）</button>}
+    <div className={styles.toolRail} aria-label="常用功能快速操作區">
+      <div className={styles.quickToolsPrimary}>
+        <button type="button" aria-pressed={!placementTool && !areaTool && !shapeTool && !pathTool && !toolGroup} onClick={() => { closeMenus(); changeToolGroup(null); }}><UiIcon name="locate" />選取</button>
+        <button type="button" aria-pressed={placementTool === "row"} onClick={toggleRowForm}>新增排／排段</button>
+        <button type="button" aria-pressed={!!slotDrawForm} onClick={toggleSlotDrawForm}>手動畫攤位</button>
+
+        <details ref={facilityMenuRef} className={styles.toolDropdown} data-active={facilityMenuActive || undefined}>
+          <summary>設施與外框 ▾</summary>
+          <div className={styles.toolDropdownMenu}>
+            {FACILITY_TOOLS.map(tool => <button type="button" key={tool} aria-pressed={placementTool === tool} onClick={() => { closeMenus(); setToolGroup(null); activateFacility(tool); }}>新增{PLACEMENT_LABELS[tool]}</button>)}
+            <button type="button" aria-pressed={placementTool === "space-mark"} onClick={() => { closeMenus(); setToolGroup(null); activateFacility("space-mark"); }}>新增保留／取消格</button>
+            <div className={styles.menuDivider} />
+            <label className={styles.menuField}>多邊形類型
+              <select value={shapeKind} onChange={event => setShapeKind(event.target.value as ShapeKind)}>
+                {(["floor", "enterprise", "stage", "other"] as const).map(kind => <option key={kind} value={kind}>{kind === "floor" ? "場館外框" : MAP_FACILITY_TYPE_LABELS[kind]}</option>)}
+              </select>
+            </label>
+            <button type="button" aria-pressed={!!shapeTool} onClick={() => { closeMenus(); setToolGroup(null); startShapeDrawing(); }}>描繪多邊形</button>
+          </div>
+        </details>
+
+        <details ref={moreMenuRef} className={styles.toolDropdown} data-active={moreMenuActive || undefined}>
+          <summary>註記／更多 ▾</summary>
+          <div className={styles.toolDropdownMenu}>
+            <button type="button" aria-pressed={placementTool === "note"} onClick={() => { closeMenus(); setToolGroup(null); activateFacility("note"); }}>新增文字註記</button>
+            <button type="button" aria-pressed={pathTool} onClick={() => { closeMenus(); setToolGroup(null); startPathDrawing(); }}>新增動線箭頭</button>
+            <div className={styles.menuDivider} />
+            <button type="button" disabled={!scope?.areaIds?.length} aria-pressed={areaTool} onClick={() => { closeMenus(); setToolGroup("areas"); setSidebarOpen(true); if (areaTool) cancelPlacement(); else startAreaDrawing(); }}>
+              {scope?.areaIds?.length ? "新增展區範圍底色" : "展區範圍（此場地無分區）"}
+            </button>
+            {(["y", "x"] as const).map(axis => <button type="button" key={axis} disabled={authoring.guides.length >= MAX_MAP_GUIDES} aria-pressed={guideTool === axis} onClick={() => { closeMenus(); setToolGroup("guides"); setSidebarOpen(true); activateGuide(axis); }}>新增{axis === "x" ? "垂直" : "水平"}輔助線</button>)}
+            <div className={styles.menuDivider} />
+            <button type="button" aria-pressed={toolGroup === "background"} onClick={() => { closeMenus(); changeToolGroup(toolGroup === "background" ? null : "background"); setSidebarOpen(true); }}>畫布尺寸與微移設定</button>
+            {recognitionEnabled && backgroundImageUrl && <button type="button" aria-pressed={toolGroup === "recognition"} onClick={() => { closeMenus(); changeToolGroup(toolGroup === "recognition" ? null : "recognition"); }}>配置圖自動辨識（實驗）</button>}
+          </div>
+        </details>
+      </div>
+
       <span className={styles.railSpacer} />
-      <button aria-label="復原上一步編輯" disabled={!canUndo} onClick={undo}>復原</button><button aria-label="重做已復原的編輯" disabled={!canRedo} onClick={redo}>重做</button>
-      <select className={styles.precisePicker} aria-label="選取地圖元素" value={activeKey} onChange={event => selectElement(event.target.value)}><option value="">選取地圖元素</option>{elementOptions.map(option => <option key={option.key} value={option.key}>{option.label}</option>)}</select>
+
+      <div className={styles.quickToggles} aria-label="底圖描摹與吸附快切">
+        {backgroundImageUrl && <>
+          <label className={styles.quickCheck}><input type="checkbox" checked={preferences.showBackground} onChange={event => changePreferences({ showBackground: event.target.checked })} />底圖</label>
+          <label className={styles.quickSlider} title="配置圖透明度">
+            <input type="range" min="0" max="100" step="1" aria-label="配置圖透明度" disabled={!preferences.showBackground} value={preferences.backgroundOpacity} onChange={event => changePreferences({ backgroundOpacity: Number(event.target.value) })} />
+            <output>{preferences.backgroundOpacity}%</output>
+          </label>
+        </>}
+        <label className={styles.quickCheck} title="將攤位轉為外框線，方便穿透查看底圖編號"><input type="checkbox" checked={preferences.tracing} onChange={event => changePreferences({ tracing: event.target.checked })} />描摹</label>
+        <label className={styles.quickCheck} title="按住 Alt 可暫停單次吸附"><input type="checkbox" checked={snappingEnabled} onChange={event => setSnappingEnabled(event.target.checked)} />吸附</label>
+        {authoring.guides.length > 0 && <label className={styles.quickCheck}><input type="checkbox" checked={showGuides} onChange={event => setShowGuides(event.target.checked)} />輔助線</label>}
+      </div>
     </div>
-    <div className={styles.addTools} hidden={!['booths', 'facilities', 'annotations', 'areas', 'guides'].includes(toolGroup ?? '')}>
-      <span hidden={toolGroup !== "areas"}><button disabled={!scope?.areaIds?.length} aria-pressed={areaTool} onClick={() => areaTool ? cancelPlacement() : startAreaDrawing()}>新增展區範圍</button>{!scope?.areaIds?.length && <span>先在場地設定展區，再新增範圍。</span>}</span>
-      <span hidden={toolGroup !== "booths"}><button aria-pressed={placementTool === "row"} onClick={toggleRowForm} aria-expanded={!!rowForm}>新增排／排段</button><button aria-pressed={!!slotDrawForm} onClick={toggleSlotDrawForm}>手動畫攤位</button><button aria-pressed={placementTool === "space-mark"} onClick={() => activateFacility("space-mark")}>新增保留／取消格</button></span>
-      <span hidden={toolGroup !== "facilities"}>{FACILITY_TOOLS.map(tool => <button key={tool} aria-pressed={placementTool === tool} onClick={() => activateFacility(tool)}>新增{PLACEMENT_LABELS[tool]}</button>)}<label>多邊形類型<select value={shapeKind} onChange={event => setShapeKind(event.target.value as ShapeKind)}>{(["floor", "enterprise", "stage", "other"] as const).map(kind => <option key={kind} value={kind}>{kind === "floor" ? "場館外框" : MAP_FACILITY_TYPE_LABELS[kind]}</option>)}</select></label><button aria-pressed={!!shapeTool} onClick={() => startShapeDrawing()}>描繪多邊形</button></span>
-      <span hidden={toolGroup !== "guides"}>{(["y", "x"] as const).map(axis => <button key={axis} disabled={authoring.guides.length >= MAX_MAP_GUIDES} aria-pressed={guideTool === axis} onClick={() => activateGuide(axis)}>新增{axis === "x" ? "垂直" : "水平"}輔助線</button>)}</span>
-      <span hidden={toolGroup !== "annotations"}><button aria-pressed={placementTool === "note"} onClick={() => activateFacility("note")}>新增文字註記</button><button aria-pressed={pathTool} onClick={startPathDrawing}>新增動線箭頭</button></span>
-    </div>
-    {overlaps.length > 0 && <div className={styles.overlapNotice}>攤位重疊{overlaps.map(code => <button type="button" key={code} onClick={() => focusSlotCode(code)}>{code}</button>)}</div>}
-    {annotationConflicts.length > 0 && <div className={styles.overlapNotice} role="alert">{annotationConflicts.map((message, index) => <p key={index}>{message}</p>)}</div>}
-    {layout.notes?.some(note => !validNoteText(note.text)) && <p className={styles.rowErrors} role="alert">文字註記須有內容，最多 120 字、3 行。</p>}
-    {pathTool && <div className={styles.areaStatus} role="status"><span>依序點選動線的起點、拐點與終點；箭頭朝向最後一點。彎曲處點 3 點後按「最後 3 點連成弧線」。</span><button disabled={pathDraft.length < 3} onClick={() => setPathDraft(curveLastThree(pathDraft, MAP_PATH_MAX_POINTS))}>最後 3 點連成弧線</button><button disabled={pathDraft.length < 2} onClick={finishPathDrawing}>完成箭頭（{pathDraft.length} 點）</button><button onClick={cancelPlacement}>取消</button></div>}
-    {shapeTool && <div className={styles.areaStatus} role="status"><span>依序點選頂點，至少 3 點。曲線：點起點、弧上一點與終點，再按「最後 3 點連成弧線」。Escape 取消。</span><button disabled={shapeDraft.length < 3} onClick={() => setShapeDraft(curveLastThree(shapeDraft, 200))}>最後 3 點連成弧線</button>{shapeDraft.length === 3 && <button onClick={() => setShapeDraft(replaceWithCurve(shapeDraft, circleThroughPoints(shapeDraft[0], shapeDraft[1], shapeDraft[2]), 0, "畫成圓形"))}>3 點畫成圓形</button>}<button disabled={shapeDraft.length < 3} onClick={finishShapeDrawing}>完成多邊形（{shapeDraft.length} 點）</button><button onClick={cancelPlacement}>取消</button></div>}
-    {!!rowErrors.length && (shapeTool || pathTool || selectedShape?.points) && <p className={styles.rowErrors} role="alert">{rowErrors[0]}</p>}
-    {areaTool && <div className={styles.areaStatus} role="status"><span>在地圖上依序點選範圍的頂點，至少 3 點；可跨排畫不規則形狀。</span><label>展區<select value={areaId} onChange={(event) => setAreaId(event.target.value)}>{scope?.areaIds?.map((id) => <option key={id} value={id}>{areaName(id)}</option>)}</select></label><label>顏色<select value={layout.areaRegions?.find((region) => region.areaId === areaId)?.color ?? areaColor} disabled={!!layout.areaRegions?.some((region) => region.areaId === areaId)} onChange={(event) => setAreaColor(event.target.value as MapAreaColor)}>{Object.entries(MAP_AREA_COLORS).map(([id, color]) => <option key={id} value={id}>{id} · {color}</option>)}</select></label><button disabled={areaDraft.length < 3} onClick={finishAreaDrawing}>完成範圍（{areaDraft.length} 點）</button><button onClick={cancelPlacement}>取消</button></div>}
-    {placementTool && <p className={styles.placementStatus} role="status">
-      目前工具：{PLACEMENT_LABELS[placementTool]}。{guideTool || isPointFacilityTool(facilityTool) ? "在畫布點一下放置。" : isAreaFacilityTool(facilityTool) ? "在畫布上按住拖曳出範圍，放開後建立。" : facilityTool ? "拖曳外框，或點一下以預設大小置中放置。" : "拖曳外框後放開建立。"} Escape 取消。
-      {facilityTool === "access" && <label className={styles.serviceKindPicker}>類型<select value={accessKind} onChange={(event) => setAccessKind(event.target.value as MapAccessKind)}>{MAP_ACCESS_KINDS.map((kind) => <option key={kind} value={kind}>{MAP_FACILITY_TYPE_LABELS[kind]}</option>)}</select></label>}
-      {facilityTool === "service" && <label className={styles.serviceKindPicker}>類型<select value={serviceKind} onChange={(event) => setServiceKind(event.target.value as MapServicePointKind)}>{MAP_SERVICE_POINT_KINDS.map((kind) => <option key={kind} value={kind}>{MAP_FACILITY_TYPE_LABELS[kind]}</option>)}</select></label>}
-      {facilityTool === "space-mark" && <label className={styles.serviceKindPicker}>類型<select value={spaceMarkKind} onChange={event => setSpaceMarkKind(event.target.value as MapSpaceMarkKind)}>{MAP_SPACE_MARK_KINDS.map(kind => <option key={kind} value={kind}>{MAP_SPACE_MARK_LABELS[kind]}</option>)}</select></label>}
-      <button type="button" onClick={cancelPlacement}>取消放置</button>
-    </p>}
+
     <div className={styles.workspace}>
-      <button type="button" className={styles.rosterToggle} hidden={toolGroup === "recognition"} aria-expanded={rosterOpen} onClick={() => setRosterOpen(!rosterOpen)}>攤位清單</button>
-      <aside className={styles.rosterDrawer} hidden={!rosterOpen || toolGroup === "recognition"} aria-label="攤位與排清單">
-        {scope && <MapBoothList key={`${scope.periodKey}:${scope.venueSpaceId}`} layout={layout} scope={scope} selectedCode={selectedSlot?.code} onLocate={focusSlotCode} />}
-        {!rowForm && !!layout.rows.length && <div className={styles.rowList}>
-          <b>已建立的排（{layout.rows.length}）</b>
-          <ul>{layout.rows.map((row, rowIndex) => <li key={row.label}>
-            <button type="button" className={styles.rowSelect} aria-label={`選取 ${row.label} 排`} onClick={() => { cancelPlacement(); setSelectedGuideId(null); setSelections(row.slots.map((_, itemIndex) => ({ kind: "slot", rowIndex, itemIndex }))); }}>{row.label}<small>{row.orientation === "horizontal" ? "橫" : "直"} · {row.slots.length} 格</small></button>
-            <button type="button" onClick={() => removeRow(rowIndex)} aria-label={`移除 ${row.label} 排`}>移除整排</button>
-          </li>)}</ul>
-        </div>}
-      </aside>
     {recognitionEnabled && backgroundImageUrl && <div className={styles.recognitionMode} hidden={toolGroup !== "recognition"}><MapRecognitionPanel key={JSON.stringify([backgroundImageUrl, scope?.periodKey, scope?.venueSpaceId, scope?.allowedBoothCodes])} active={toolGroup === "recognition"} layout={layout} authoring={authoring} backgroundImageUrl={backgroundImageUrl} boothCodes={scope?.allowedBoothCodes ?? []} paused={recognitionPaused} onApply={next => {
-      cancelPlacement(); setSelections([]); setSelectedGuideId(null);
+      cancelPlacement(); setSelections([]); setSelectedGuideId(null); setToolGroup(null);
       setHistory(current => pushLayoutHistory(current, { layout: next, authoring }));
       onChange(next, authoring);
     }} /></div>}
 
       <div className={styles.canvas} hidden={toolGroup === "recognition"}>
+        {/* Floating top-center HUD: zero impact on canvasViewport height, eliminating ResizeObserver zoom jumps */}
+        <div className={styles.canvasHudTop}>
+          {overlaps.length > 0 && <div className={`${styles.hudPill} ${styles.overlapNotice}`}><span>攤位重疊：</span>{overlaps.map(code => <button type="button" key={code} onClick={() => focusSlotCode(code)}>{code}</button>)}</div>}
+          {annotationConflicts.length > 0 && <div className={`${styles.hudPill} ${styles.overlapNotice}`} role="alert">{annotationConflicts.map((conflict, index) => <span key={index}>{conflict}</span>)}</div>}
+          {layout.notes?.some(note => !validNoteText(note.text)) && <div className={`${styles.hudPill} ${styles.overlapNotice}`} role="alert">文字註記須有內容，最多 120 字、3 行。</div>}
+          {!!rowErrors.length && (shapeTool || pathTool || selectedShape?.points) && <div className={`${styles.hudPill} ${styles.overlapNotice}`} role="alert">{rowErrors[0]}</div>}
+          {pathTool && <div className={`${styles.hudPill} ${styles.areaStatus}`} role="status"><span>依序點選動線起點、拐點與終點（箭頭朝最後一點）。</span><button type="button" disabled={pathDraft.length < 3} onClick={() => setPathDraft(curveLastThree(pathDraft, MAP_PATH_MAX_POINTS))}>最後 3 點連成弧線</button><button type="button" disabled={pathDraft.length < 2} onClick={finishPathDrawing}>完成箭頭（{pathDraft.length} 點）</button><button type="button" onClick={cancelPlacement}>取消</button></div>}
+          {shapeTool && <div className={`${styles.hudPill} ${styles.areaStatus}`} role="status"><span>依序點選頂點（至少 3 點）。Esc 取消。</span><button type="button" disabled={shapeDraft.length < 3} onClick={() => setShapeDraft(curveLastThree(shapeDraft, 200))}>最後 3 點連成弧線</button>{shapeDraft.length === 3 && <button type="button" onClick={() => setShapeDraft(replaceWithCurve(shapeDraft, circleThroughPoints(shapeDraft[0], shapeDraft[1], shapeDraft[2]), 0, "畫成圓形"))}>3 點畫成圓形</button>}<button type="button" disabled={shapeDraft.length < 3} onClick={finishShapeDrawing}>完成多邊形（{shapeDraft.length} 點）</button><button type="button" onClick={cancelPlacement}>取消</button></div>}
+          {areaTool && <div className={`${styles.hudPill} ${styles.areaStatus}`} role="status"><span>點選展區範圍頂點（至少 3 點）。</span><label className={styles.serviceKindPicker}>展區<select value={areaId} onChange={(event) => setAreaId(event.target.value)}>{scope?.areaIds?.map((id) => <option key={id} value={id}>{areaName(id)}</option>)}</select></label><label className={styles.serviceKindPicker}>顏色<select value={layout.areaRegions?.find((region) => region.areaId === areaId)?.color ?? areaColor} disabled={!!layout.areaRegions?.some((region) => region.areaId === areaId)} onChange={(event) => setAreaColor(event.target.value as MapAreaColor)}>{Object.entries(MAP_AREA_COLORS).map(([id, color]) => <option key={id} value={id}>{id} · {color}</option>)}</select></label><button type="button" disabled={areaDraft.length < 3} onClick={finishAreaDrawing}>完成範圍（{areaDraft.length} 點）</button><button type="button" onClick={cancelPlacement}>取消</button></div>}
+          {placementTool && <div className={`${styles.hudPill} ${styles.placementStatus}`} role="status">
+            <span>目前工具：<strong>{PLACEMENT_LABELS[placementTool]}</strong> · {guideTool || isPointFacilityTool(facilityTool) ? "點一下放置" : isAreaFacilityTool(facilityTool) ? "拖曳範圍放開建立" : facilityTool ? "拖曳外框或點一下放置" : "按住拖曳外框放開建立"}（Esc 取消）</span>
+            {facilityTool === "access" && <label className={styles.serviceKindPicker}>類型<select value={accessKind} onChange={(event) => setAccessKind(event.target.value as MapAccessKind)}>{MAP_ACCESS_KINDS.map((kind) => <option key={kind} value={kind}>{MAP_FACILITY_TYPE_LABELS[kind]}</option>)}</select></label>}
+            {facilityTool === "service" && <label className={styles.serviceKindPicker}>類型<select value={serviceKind} onChange={(event) => setServiceKind(event.target.value as MapServicePointKind)}>{MAP_SERVICE_POINT_KINDS.map((kind) => <option key={kind} value={kind}>{MAP_FACILITY_TYPE_LABELS[kind]}</option>)}</select></label>}
+            {facilityTool === "space-mark" && <label className={styles.serviceKindPicker}>類型<select value={spaceMarkKind} onChange={event => setSpaceMarkKind(event.target.value as MapSpaceMarkKind)}>{MAP_SPACE_MARK_KINDS.map(kind => <option key={kind} value={kind}>{MAP_SPACE_MARK_LABELS[kind]}</option>)}</select></label>}
+            <button type="button" onClick={cancelPlacement}>取消放置</button>
+          </div>}
+        </div>
+
+        {!sidebarOpen && <button type="button" className={styles.sidebarReopen} onClick={() => setSidebarOpen(true)} aria-label="展開右側工作欄"><UiIcon name="chevron-left" />攤位與屬性</button>}
+
         <div ref={viewportRef} id="map-layout-editor-canvas" className={styles.canvasViewport}>
         <div className={styles.zoomSurface} style={{ width: `${layout.width * renderScale}px`, height: `${layout.height * renderScale}px` }}>
         <svg ref={svgRef} className={`${placementTool || areaTool ? styles.drawing : ""} ${preferences.tracing ? styles.tracing : ""} ${spaceHeld || panning ? styles.panReady : ""} ${panning ? styles.panning : ""}`} viewBox={`0 0 ${layout.width} ${layout.height}`} aria-label={`可編輯 ${layout.template} 向量地圖，目前 ${Math.round(zoom * 100)}%`} tabIndex={0} onKeyDown={handleKeyDown} onKeyUp={handleKeyUp} onBlur={() => holdSpace(false)} onPointerDownCapture={startPan} onAuxClick={event => { if (event.button === 1) event.preventDefault(); }} onPointerLeave={() => { if (!drag.current) { setFacilityDraft(null); setGuidePreview(null); } }} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag} onPointerDown={startBand}>
@@ -1725,8 +1807,6 @@ export default function MapLayoutEditor({ layout, title, save, saveButtonRef, au
           {backgroundImageUrl && <image className={styles.sourceImage} href={backgroundImageUrl} style={{ opacity: preferences.backgroundOpacity / 100, visibility: preferences.showBackground ? "visible" : "hidden" }} width={layout.width} height={layout.height} preserveAspectRatio="none" />}
           <MapShapeDrawing className={`${styles.floor} ${selectedKeys.has("floor") ? styles.selected : ""}`} shape={layout.floor} />
           {layout.areaRegions?.map((region) => <polygon key={region.id} className={styles.areaRegion} points={region.points.map((point) => `${point.x},${point.y}`).join(" ")} fill={MAP_AREA_COLORS[region.color]} stroke={region.id === selectedAreaRegionId ? "#365a77" : "none"} />)}
-          {/* The outline, not the hall's whole area, is what drags: a floor that
-              fills the sheet would otherwise swallow every click on blank paper. */}
           <MapShapeDrawing className={`${styles.editable} ${styles.floorHandle}`} shape={layout.floor} data-shape-floor="true" onPointerDown={(event) => startDrag(event, { kind: "floor" })} />
           {layout.landmarks.map((landmark, itemIndex) => { const inside = shapeInterior(landmark.rect); const label = rowLabels.get(`landmark:${landmark.id}`); return <g key={landmark.id} className={`${styles.editable} ${selectedKeys.has(`landmark:${itemIndex}`) ? styles.selected : ""}`} onPointerDown={(event) => startDrag(event, { kind: "landmark", itemIndex })}><MapShapeDrawing className={styles.landmark} shape={landmark.rect} data-shape-id={landmark.id} />{label ? <g transform={`translate(${label.x} ${label.y}) scale(${1 / renderScale})`}><MapMarkerText label={label} style={{ dominantBaseline: "central" }} /></g> : !landmark.rect.points && <text x={inside.x} y={inside.y}>{landmark.label || "未命名區域"}</text>}</g>; })}
           {layout.spaceMarks?.map((mark, itemIndex) => <g key={mark.id} data-space-mark={mark.id} role="img" aria-label={MAP_SPACE_MARK_LABELS[mark.kind]} className={`${styles.editable} ${selectedKeys.has(`space-mark:${itemIndex}`) ? styles.selected : ""}`} onPointerDown={event => startDrag(event, { kind: "space-mark", itemIndex })}><MapSpaceMarkDrawing mark={mark} presentation={{ screenScale: renderScale, fontScale: 1 }} /></g>)}
@@ -1747,8 +1827,6 @@ export default function MapLayoutEditor({ layout, title, save, saveButtonRef, au
           {snapGuides.map((guide) => guide.axis === "x"
             ? <line key={`${guide.axis}:${guide.targetId}`} className={styles.snapGuide} x1={guide.position} x2={guide.position} y1={guide.start} y2={guide.end} aria-hidden="true" />
             : <line key={`${guide.axis}:${guide.targetId}`} className={styles.snapGuide} x1={guide.start} x2={guide.end} y1={guide.position} y2={guide.position} aria-hidden="true" />)}
-          {/* Every candidate is drawn, confirmed or not: hiding the ones still
-              awaiting a decision would hide exactly what the decision is about. */}
           {draftRow?.slots.map((slot, index) => <g key={slot.code} className={draftRow.keep[index] ? styles.draftSlotKept : styles.draftSlot} aria-hidden="true"><rect {...slot.rect} /><text x={slot.rect.x + slot.rect.width / 2} y={slot.rect.y + slot.rect.height * .7}>{slot.code}</text></g>)}
           {anchors?.map((anchor) => <g key={`${anchor.index}:${anchor.x}:${anchor.y}`} className={styles.anchor} aria-hidden="true"><circle cx={anchor.x} cy={anchor.y} r={7 * layoutUnitsPerPixel} /><text x={anchor.x} y={anchor.y - 12 * layoutUnitsPerPixel}>{anchor.index}</text></g>)}
           {copyPreview?.ok && <g className={styles.copyPreview} data-row-copy-preview="true" aria-hidden="true">{copyPreview.rows.map(row => renderRowLabel(row, copiedRowLabels))}{copyPreview.rows.flatMap(row => row.slots.map(slot => <g key={slot.code}><rect {...slot.rect} /><text x={slot.rect.x + slot.rect.width / 2} y={slot.rect.y + slot.rect.height * .7}>{slot.code}</text></g>))}</g>}
@@ -1775,10 +1853,42 @@ export default function MapLayoutEditor({ layout, title, save, saveButtonRef, au
         </svg>
         </div>
         </div>
-        <div className={styles.guideToolbar}><label><input type="checkbox" checked={showGuides} onChange={event => setShowGuides(event.target.checked)} />顯示輔助線</label><label><input type="checkbox" checked={snappingEnabled} onChange={event => setSnappingEnabled(event.target.checked)} />啟用吸附</label><span>Alt 暫停本次吸附</span>{!placementTool && !areaTool && <span className={styles.selectHint}>Shift 點選加選，空白處拖曳框選；Space 或中鍵拖曳平移</span>}</div>
-        <div className={styles.canvasToolbar} aria-label="編輯器畫布工具列"><div><span>檢視倍率</span><button aria-label="縮小編輯地圖" aria-controls="map-layout-editor-canvas" disabled={zoom <= MIN_EDITOR_ZOOM} onClick={() => changeZoom(zoom - EDITOR_ZOOM_STEP)}><UiIcon name="minus" /></button><output aria-live="polite">{Math.round(zoom * 100)}%</output><button aria-label="放大編輯地圖" aria-controls="map-layout-editor-canvas" disabled={zoom >= MAX_EDITOR_ZOOM} onClick={() => changeZoom(zoom + EDITOR_ZOOM_STEP)}><UiIcon name="plus" /></button><button aria-label="重設編輯地圖倍率" onClick={resetView}><UiIcon name="locate" /><span>重設倍率</span></button><button aria-label="聚焦選取的地圖元素" disabled={!selections.length} onClick={() => selections[0] && focusSelection(selections[0])}><UiIcon name="map-pin" /><span>聚焦選取</span></button></div></div>
+
+        {/* Floating bottom-left zoom & element picker bar */}
+        <div className={styles.canvasHudBottom} aria-label="編輯器畫布工具列">
+          <button type="button" aria-label="縮小編輯地圖" aria-controls="map-layout-editor-canvas" disabled={zoom <= MIN_EDITOR_ZOOM} onClick={() => changeZoom(zoom - EDITOR_ZOOM_STEP)}><UiIcon name="minus" /></button>
+          <output aria-live="polite">{Math.round(zoom * 100)}%</output>
+          <button type="button" aria-label="放大編輯地圖" aria-controls="map-layout-editor-canvas" disabled={zoom >= MAX_EDITOR_ZOOM} onClick={() => changeZoom(zoom + EDITOR_ZOOM_STEP)}><UiIcon name="plus" /></button>
+          <button type="button" aria-label="重設編輯地圖倍率" onClick={resetView}><UiIcon name="locate" /><span>重設</span></button>
+          {selections.length > 0 && <button type="button" aria-label="聚焦選取的地圖元素" onClick={() => selections[0] && focusSelection(selections[0])}><UiIcon name="map-pin" /><span>聚焦</span></button>}
+          <select className={styles.precisePicker} aria-label="選取地圖元素" value={activeKey} onChange={event => selectElement(event.target.value)}>
+            <option value="">選取元素…</option>
+            {elementOptions.map(option => <option key={option.key} value={option.key}>{option.label}</option>)}
+          </select>
+        </div>
       </div>
-      <aside className={styles.inspector} hidden={!inspectorOpen || toolGroup === "recognition"} aria-label="選取元素屬性">
+
+      {/* Fixed-width right workspace column: never auto-opens/closes on selection, keeping canvas width constant */}
+      <aside className={styles.inspector} hidden={!sidebarOpen || toolGroup === "recognition"} aria-label={hasActiveInspector ? "選取元素屬性" : "攤位與排清單"}>
+        <div className={styles.sidebarHeader}>
+          <strong>{hasActiveInspector ? "屬性與工具設定" : "攤位與排清單"}</strong>
+          <div className={styles.sidebarHeaderActions}>
+            {hasActiveInspector && <button type="button" className={styles.sidebarBackBtn} onClick={clearInspectorToRoster}>攤位清單</button>}
+            <button type="button" className={styles.sidebarCollapseBtn} onClick={() => setSidebarOpen(false)} aria-label="收合右側工作欄" title="收合側欄"><UiIcon name="chevron-right" /></button>
+          </div>
+        </div>
+
+        {!hasActiveInspector ? <div className={styles.sidebarRosterBody}>
+          {scope && <MapBoothList key={`${scope.periodKey}:${scope.venueSpaceId}`} layout={layout} scope={scope} selectedCode={selectedSlot?.code} onLocate={focusSlotCode} />}
+          {!!layout.rows.length && <div className={styles.rowList}>
+            <b>已建立的排（{layout.rows.length}）</b>
+            <ul>{layout.rows.map((row, rowIndex) => <li key={row.label}>
+              <button type="button" className={styles.rowSelect} aria-label={`選取 ${row.label} 排`} onClick={() => { cancelPlacement(); setSelectedGuideId(null); setSelections(row.slots.map((_, itemIndex) => ({ kind: "slot", rowIndex, itemIndex }))); }}>{row.label}<small>{row.orientation === "horizontal" ? "橫" : "直"} · {row.slots.length} 格</small></button>
+              <button type="button" onClick={() => removeRow(rowIndex)} aria-label={`移除 ${row.label} 排`}>移除整排</button>
+            </li>)}</ul>
+          </div>}
+          <p className={styles.hint}>操作提示：Shift 點選可加選，空白處拖曳可框選；按住 Space 或滑鼠中鍵拖曳可平移畫布。</p>
+        </div> : <>
         {copyDraft && <section className={styles.rowPanel} aria-label="複製多排預覽"><b>複製多排</b><p>來源：{copySource?.label} 排 · {copySource?.slots.length} 攤</p>
           <div className={styles.fields}><label>複製份數<input type="number" min="1" max="100" value={copyDraft.count} onChange={event => setCopyDraft({ ...copyDraft, count: event.target.value })} /></label><label>邊緣間距<input type="number" min="0" step="any" value={copyDraft.gap} onChange={event => setCopyDraft({ ...copyDraft, gap: event.target.value })} /></label></div>
           <label>複製方向<select value={copyDraft.direction} onChange={event => setCopyDraft({ ...copyDraft, direction: event.target.value as CopyDirection })}><option value="right">向右</option><option value="left">向左</option><option value="down">向下</option><option value="up">向上</option></select></label>
@@ -1951,6 +2061,7 @@ export default function MapLayoutEditor({ layout, title, save, saveButtonRef, au
           <p className={styles.hint}>{selectedLandmarkKind === "enterprise" ? "拖曳移動或縮放時會貼齊相鄰企業攤；按住 Alt 可暫停吸附。" : isPointSelection(selection) ? "拖曳會直接更新預覽。" : "拖曳物件可移動，拖曳四角可調整大小。"}{selection.kind !== "floor" && " 按 Delete 可移除選取的元素。"}</p>
         </>}
         </div>
+        </>}
       </aside>
     </div>
     </div>

@@ -24,7 +24,13 @@ const CHECK_STATE = {
   blocked: "前面的項目還沒完成。",
 };
 
-export function CheckSection({ detail, onChanged, onSection }: { detail: OrganizerEventDetail; onChanged: () => Promise<void>; onSection?: (section: OrganizerWorkspaceSection, target?: string) => void }) {
+export function CheckSection({ detail, onChanged, onSection, onLocateMap, onIssuesChange }: {
+  detail: OrganizerEventDetail;
+  onChanged: () => Promise<void>;
+  onSection?: (section: OrganizerWorkspaceSection, target?: string) => void;
+  onLocateMap?: (periodKey: string, venueSpaceId: string, code?: string) => void;
+  onIssuesChange?: (issues: OrganizerValidationIssue[] | null, pending: boolean) => void;
+}) {
   const { readiness } = detail.workspace;
   const editable = detail.event.status === "draft" || detail.event.status === "changes_requested";
   const checkState = readiness.sections.find((item) => item.id === "review")?.state === "blocked" ? "blocked"
@@ -34,17 +40,13 @@ export function CheckSection({ detail, onChanged, onSection }: { detail: Organiz
   const [preview, setPreview] = useState<OrganizerReaderPreview | null>(null);
   const checkFeedback = useActionFeedback();
   const previewFeedback = useActionFeedback();
-  // The preview renders below a list that is often longer than the screen, so
-  // without this the button looked like it did nothing (#220 decision 4).
   const previewRef = useRef<HTMLDivElement | null>(null);
   const grouped = useMemo(() => issues ? { errors: issues.filter((issue) => issue.severity === "error"), warnings: issues.filter((issue) => issue.severity === "warning") } : null, [issues]);
+  useEffect(() => { onIssuesChange?.(issues, checkFeedback.pending); }, [issues, checkFeedback.pending, onIssuesChange]);
   const runCheck = () => {
     previewFeedback.clear();
     void checkFeedback.run(validateOrganizerEvent(detail.event.id).then(async (result) => { setIssues(result.issues); await onChanged(); }), "檢查完成。");
   };
-  // Entering the section is asking where the draft stands, so the check runs
-  // once without a press while there is still something to submit. The ref
-  // keeps StrictMode's second effect pass from sending it twice.
   const autoChecked = useRef(false);
   useEffect(() => {
     if (autoChecked.current || !editable) return;
@@ -53,9 +55,9 @@ export function CheckSection({ detail, onChanged, onSection }: { detail: Organiz
     // Once per mount; the panel remounts when the candidate version changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  return <div className={styles.subpanel}>
+  return <div className={styles.subpanel} id="organizer-check-section" tabIndex={-1}>
     <div className={styles.panelHead}><div><h4>檢查與預覽</h4><p>{CHECK_STATE[checkState]}</p></div><div className={styles.panelActions}><div className={styles.row}>
-      <button type="button" disabled={checkFeedback.pending || previewFeedback.pending} onClick={runCheck}>{issues === null ? "執行檢查" : "重新檢查"}</button>
+      <button type="button" id="organizer-run-check" disabled={checkFeedback.pending || previewFeedback.pending} onClick={runCheck}>{issues === null ? "執行檢查" : "重新檢查"}</button>
       <button type="button" className={styles.ghost} disabled={previewFeedback.pending || checkFeedback.pending} onClick={() => {
         checkFeedback.clear();
         void previewFeedback.run(previewOrganizerEvent(detail.event.id).then((result) => { setIssues(result.issues); setPreview(result.preview); }), "預覽已產生。")
@@ -63,12 +65,17 @@ export function CheckSection({ detail, onChanged, onSection }: { detail: Organiz
       }}>建立預覽</button>
     </div><ActionNotice notice={checkFeedback.notice} /><ActionNotice notice={previewFeedback.notice} /></div></div>
     {grouped && <div className={styles.validationSummary}><b>{grouped.errors.length} 項必須修正</b><span>{grouped.warnings.length} 項建議確認</span></div>}
-    {issues?.map((issue, index) => <OrganizerValidationIssueCard key={`${issue.code}-${index}`} issue={issue} detail={detail} onSection={onSection} />)}
+    {issues?.map((issue, index) => <OrganizerValidationIssueCard key={`${issue.code}-${index}`} issue={issue} detail={detail} onSection={onSection} onLocateMap={onLocateMap} />)}
     <div ref={previewRef}>{preview !== null && <OrganizerReaderPreviewPanel preview={preview} venueCatalog={detail.venueCatalog} />}</div>
   </div>;
 }
 
-export function OrganizerValidationIssueCard({ issue, detail, onSection }: { issue: OrganizerValidationIssue; detail: OrganizerEventDetail; onSection?: (section: OrganizerWorkspaceSection, target?: string) => void }) {
+export function OrganizerValidationIssueCard({ issue, detail, onSection, onLocateMap }: {
+  issue: OrganizerValidationIssue;
+  detail: OrganizerEventDetail;
+  onSection?: (section: OrganizerWorkspaceSection, target?: string) => void;
+  onLocateMap?: (periodKey: string, venueSpaceId: string, code?: string) => void;
+}) {
   const amendment = detail.event.operation === "AMEND";
   const [dayId, venueSpaceId] = issue.step === "map" ? (issue.target ?? "").split("/") : [];
   const scopeLabel = dayId && venueSpaceId
@@ -77,14 +84,16 @@ export function OrganizerValidationIssueCard({ issue, detail, onSection }: { iss
   const missing = issue.step === "map" && issue.code === "missing_booth";
   const rows = detail.import?.rows.filter((row) => row.dayId === dayId && row.venueSpaceId === venueSpaceId) ?? [];
   const rowsByCode = new Map(rows.flatMap((row) => row.codes.map((code) => [code, row] as const)));
-  // One translator for both surfaces: this card used to keep its own copy of
-  // the two booth sentences, which is why the sidebar still showed the
-  // validator's poorer one beside it (#223).
   const description = organizerIssueMessage(issue, detail.venueCatalog, detail.draft);
   const repairTarget = (issue.step === "event" || issue.step === "venue") ? organizerIssueTarget(issue, detail.draft) : undefined;
-  return <div className={issue.severity === "error" ? styles.issueError : styles.issueWarning}>
+  return <div className={issue.severity === "error" ? styles.issueError : styles.issueWarning} data-issue-severity={issue.severity} tabIndex={-1}>
     <p><b>{issue.severity === "error" ? "必須修正" : "建議確認"}・{STEP_LABEL[issue.step]}</b>{scopeLabel && <>・{scopeLabel}</>}<br />{description}</p>
     {onSection && !amendment && repairTarget && <button type="button" className={styles.issueLink} onClick={() => onSection(issue.step === "venue" ? "venue" : "event", repairTarget)}>前往修正</button>}
+    {issue.step === "import" && onSection && <button type="button" className={styles.issueLink} onClick={() => onSection("import")}>{amendment ? "前往名單修正" : "前往攤位名單修正"}</button>}
+    {issue.step === "map" && dayId && venueSpaceId && (onLocateMap || onSection) && <button type="button" className={styles.issueLink} onClick={() => {
+      if (onLocateMap) onLocateMap(dayId, venueSpaceId, unknown ? issue.boothCodes?.[0] : undefined);
+      else onSection?.("map");
+    }}>前往這張地圖修正</button>}
     {(unknown || missing) && <>
       <p>比對來源：已儲存的地圖 ↔ {detail.import ? `${detail.import.source.fileName}${detail.import.source.worksheet ? `／工作表「${detail.import.source.worksheet}」` : ""}` : "尚無匯入資料"}（此活動日與場地共 {rows.length} 筆匯入資料）。</p>
       <p>{amendment ? "請到「地圖」對照修正後的攤位位置與代碼；若修正宣告有誤，請到「名單修正」調整並儲存。未分配給社團的空攤位可以保留。" : unknown

@@ -7,7 +7,25 @@ export type MapEditorSave = { label: string; disabled: boolean; busy?: boolean; 
 /** A non-modal inline dialog becomes modal in place. The editor is never
  * reparented/remounted; native top-layer focus containment also keeps the
  * Organizer's scope controls out of reach until the user returns. */
-export function MapEditorSurface({ children, title, save, saveButtonRef }: { children: ReactNode; title?: string; save?: MapEditorSave; saveButtonRef?: Ref<HTMLButtonElement> }) {
+export function MapEditorSurface({
+  children,
+  overlay,
+  title,
+  headerTabs,
+  headerActions,
+  nextAction,
+  save,
+  saveButtonRef,
+}: {
+  children: ReactNode;
+  overlay?: ReactNode;
+  title?: string;
+  headerTabs?: ReactNode;
+  headerActions?: ReactNode;
+  nextAction?: ReactNode;
+  save?: MapEditorSave;
+  saveButtonRef?: Ref<HTMLButtonElement>;
+}) {
   const [expanded, setExpanded] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
@@ -31,8 +49,6 @@ export function MapEditorSurface({ children, title, save, saveButtonRef }: { chi
     if (expanded) node.showModal(); else node.show();
     wasExpanded.current = expanded;
     toggle.current?.focus({ preventScroll: true });
-    // ResizeObserver fits the same zoom to the new viewport. Restore the map
-    // coordinate at its center once that fit has painted, subject to bounds.
     let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => {
       const svg = viewport?.querySelector("svg"), center = viewCenter.current;
       if (!viewport || !svg || !center) return;
@@ -45,13 +61,24 @@ export function MapEditorSurface({ children, title, save, saveButtonRef }: { chi
     if (expanded) document.body.style.overflow = "hidden";
     return () => { cancelAnimationFrame(frame); document.body.style.overflow = overflow; };
   }, [expanded]);
-  return <dialog ref={dialog} open className={`${styles.editorSurface} ${expanded ? styles.expanded : ""}`} aria-label="地圖編輯工作區" aria-modal={expanded || undefined} onCancel={event => { event.preventDefault(); changeExpanded(false); }}>
-    <div className={styles.surfaceHeader}>
-      <button ref={toggle} type="button" className={styles.expandToggle} aria-expanded={expanded} onClick={() => changeExpanded(!expanded)}><UiIcon name={expanded ? "chevron-left" : "external"} />{expanded ? "返回地圖步驟" : "展開全視窗"}</button>
-      {!expanded && <span className={styles.expandHint}>畫布較小，建議展開全視窗。</span>}
-      <div className={styles.surfaceTitle}><strong>地圖編輯器</strong>{title && <span>{title}</span>}</div>
-      {save && <><span role="status" className={save.error ? styles.saveError : styles.saveStatus}>{save.message}</span><button ref={saveButtonRef} type="button" className={styles.savePrimary} disabled={save.disabled || save.busy} onClick={save.onSave}>{save.busy ? "儲存中…" : save.label}</button></>}
+  return <dialog ref={dialog} open className={`${styles.editorSurface} ${expanded ? styles.expanded : ""}`} aria-label="地圖編輯工作區" aria-modal={expanded || undefined} onCancel={event => { event.preventDefault(); if (!overlay) changeExpanded(false); }}>
+    <div className={styles.surfaceHeader} inert={Boolean(overlay) || undefined}>
+      <div className={styles.surfaceStart}>
+        {headerTabs ?? <div className={styles.surfaceTitle}><strong>地圖編輯器</strong>{title && <span>{title}</span>}</div>}
+      </div>
+      <div className={styles.surfaceEnd}>
+        {headerActions}
+        {save && <>
+          <span role="status" title={save.message} className={save.error ? styles.saveError : styles.saveStatus}>{save.message}</span>
+          <button ref={saveButtonRef} type="button" className={styles.savePrimary} disabled={save.disabled || save.busy} onClick={save.onSave}>{save.busy ? "儲存中…" : save.label}</button>
+        </>}
+        {nextAction}
+        <button ref={toggle} type="button" className={styles.expandToggle} aria-expanded={expanded} onClick={() => changeExpanded(!expanded)}>
+          <UiIcon name={expanded ? "chevron-left" : "external"} />{expanded ? "退出全視窗" : "全視窗"}
+        </button>
+      </div>
     </div>
     {children}
+    {overlay}
   </dialog>;
 }

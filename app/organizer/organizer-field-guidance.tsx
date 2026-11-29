@@ -3,13 +3,8 @@ import type { OrganizerEventDraft, OrganizerValidationIssue } from "../organizer
 import styles from "./organizer.module.css";
 
 export type FieldRequest = { candidateId: string; section: string; target: string };
-/** `attempted` is either the whole form or, in a guided task, only the targets
- * that task checks: a refused 儲存並繼續 names what stopped it, and a
- * 送審前必填 field turning red beside it would read as one more gate. */
-type Guidance = { issues: OrganizerValidationIssue[]; attempted: boolean | ReadonlySet<string>; target?: string };
+type Guidance = { issues: OrganizerValidationIssue[]; attempted: boolean; target?: string };
 export const FieldGuidance = createContext<Guidance>({ issues: [], attempted: false });
-const attemptedAt = (guidance: Guidance, target: string) =>
-  typeof guidance.attempted === "boolean" ? guidance.attempted : guidance.attempted.has(target);
 
 /** The API also serves older saved candidates, whose reference issues all
  * pointed at `references`. Resolve those codes without parsing prose. */
@@ -30,37 +25,36 @@ export function organizerIssueTarget(issue: { code: string; target?: string }, d
   return issue.target;
 }
 
-export function RequiredMark({ review = false }: { review?: boolean }) {
-  return <span className={styles.requiredMark} aria-hidden="true">{review ? "送審前必填" : "必填"}</span>;
+export function RequiredMark() {
+  return <span className={styles.requiredMark} aria-hidden="true">必填</span>;
 }
 
 export function FieldIssue({ target }: { target: string }) {
   const guidance = useContext(FieldGuidance);
   const issue = guidance.issues.find(item => item.target === target);
-  return issue && (attemptedAt(guidance, target) || guidance.target === target)
+  return issue && (guidance.attempted || guidance.target === target)
     ? <p className={styles.fieldError}>{issue.message}</p> : null;
 }
 
 /** Keep the existing accessible field name; expose requirements and errors
  * through the native control as well as the visible label. */
-export function GuidedField({ target, required = false, children }: { target: string; required?: boolean | "review"; children: ReactNode }) {
+export function GuidedField({ target, required = false, children }: { target: string; required?: boolean; children: ReactNode }) {
   const guidance = useContext(FieldGuidance);
   const [touched, setTouched] = useState(false);
   const errorId = useId();
   const labelId = useId();
   const issue = guidance.issues.find(item => item.target === target);
-  const error = (touched || attemptedAt(guidance, target) || guidance.target === target) ? issue?.message : undefined;
+  const error = (touched || guidance.attempted || guidance.target === target) ? issue?.message : undefined;
   const parts = Children.toArray(children);
   const start = parts.findIndex(child => isValidElement(child) && (child.type === "input" || child.type === "select"));
   return <label data-organizer-field={target} onBlur={() => setTouched(true)}>
-    <span><span id={labelId}>{parts.slice(0, start)}</span>{required && <RequiredMark review={required === "review"} />}</span>
+    <span><span id={labelId}>{parts.slice(0, start)}</span>{required && <RequiredMark />}</span>
     {parts.slice(start).map(child => {
       if (!isValidElement(child) || (child.type !== "input" && child.type !== "select")) return child;
-      const control = child as ReactElement<{ required?: boolean; "aria-label"?: string; "aria-labelledby"?: string; "aria-describedby"?: string; "aria-invalid"?: boolean; "aria-description"?: string }>;
+      const control = child as ReactElement<{ required?: boolean; "aria-label"?: string; "aria-labelledby"?: string; "aria-describedby"?: string; "aria-invalid"?: boolean }>;
       return cloneElement(control, {
         required: Boolean(required) || control.props.required,
         "aria-labelledby": control.props["aria-label"] ? undefined : labelId,
-        "aria-description": required === "review" ? "送審前必填，可先儲存草稿。" : undefined,
         "aria-invalid": error ? true : undefined,
         "aria-describedby": [control.props["aria-describedby"], error ? errorId : null].filter(Boolean).join(" ") || undefined,
       });

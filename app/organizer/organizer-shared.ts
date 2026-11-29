@@ -7,9 +7,9 @@
 import { useEffect, useState } from "react";
 import { PortalError } from "../circle-editor-client";
 import { type OrganizerEventDetail, type OrganizerEventSummary } from "../organizer-client";
-import { validateOrganizerVenueCatalogAssignments, type OrganizerVenueCatalog } from "../organizer-venue-catalog";
+import { type OrganizerVenueCatalog } from "../organizer-venue-catalog";
 import { type OrganizerEventDraft, type OrganizerValidationIssue } from "../organizer-event";
-import { organizerGuidedTaskIssues, type OrganizerGuidedTask, type OrganizerWorkspaceSection } from "../organizer-workspace";
+import { type OrganizerWorkspaceSection } from "../organizer-workspace";
 import { getMapTemplateMetadata, hasMapTemplateRecognizer, listMapTemplateOptions } from "../map-template-registry";
 
 export type Notice = { kind: "idle" | "busy" | "ok" | "error"; message: string };
@@ -24,41 +24,84 @@ export const SECTION_LABEL: Record<OrganizerWorkspaceSection, string> = {
 };
 export const organizerSectionLabel = (detail: OrganizerEventDetail, section: OrganizerWorkspaceSection) =>
   detail.event.operation === "AMEND" && section === "import" ? "名單修正" : SECTION_LABEL[section];
-export const GUIDED_LABEL: Record<OrganizerGuidedTask, string> = {
-  identity_source: "活動名稱與來源",
-  days: "活動日期",
-  venue: "場館與場地",
-};
-/** What each basic setting is actually asking. The heading names the task;
- * this says what answering it means, so the organizer does not have to infer
- * the question from the field names (#221 2.1-2.3). */
-export const TASK_QUESTION: Record<OrganizerGuidedTask, string> = {
-  identity_source: "填寫活動名稱，以及主辦單位公告這場活動的頁面。",
-  days: "這場活動辦在哪幾天？每一天各填一個日期。",
-  venue: "選擇活動使用的場館與場地。例如同一場館使用兩層樓，可分別加入 1F 與 2F。",
-};
 export const READINESS_LABEL = {
   complete: "已完成",
   available: "可開始",
   needs_attention: "需要處理",
   blocked: "需先完成前面步驟",
 } as const;
-/** 檢查與發布 completes only on publication, so its generic state would read
- * 可開始 from the first passing check all the way to approval, and passing the
- * check would change nothing on the rail. Its row names the stage instead. */
+
+/** Every step in the top progress bar states its concrete readiness or what
+ * blocks it, instead of leaving a generic "需先完成前面步驟" or "需要處理". */
 export function organizerSectionStateLabel(
-  detail: OrganizerEventDetail,
+  detail: Pick<OrganizerEventDetail, "event" | "workspace"> & Partial<Pick<OrganizerEventDetail, "draft" | "import">>,
   item: OrganizerEventDetail["workspace"]["readiness"]["sections"][number],
 ) {
-  if (item.id !== "review" || item.state === "complete" || item.state === "blocked") return READINESS_LABEL[item.state];
+  const { readiness } = detail.workspace;
+  const sections = Object.fromEntries(readiness.sections.map((s) => [s.id, s.state])) as Record<OrganizerWorkspaceSection, typeof item.state>;
+  const sectionBlockers = readiness.blockers.filter((b) => b.section === item.id && b.code !== "validation_required" && b.code !== "submission_required");
+
+  if (item.id === "event") {
+    if (item.state === "complete") return "已完成";
+    if (sectionBlockers.length > 0) {
+      const allMissing = sectionBlockers.every((b) => b.code.startsWith("missing_") || b.code === "invalid_source_url");
+      return allMissing ? `缺 ${sectionBlockers.length} 項` : `待修正 ${sectionBlockers.length} 項`;
+    }
+    return READINESS_LABEL[item.state];
+  }
+
+  if (item.id === "venue") {
+    if (item.state === "complete") return "已完成";
+    if (detail.draft && detail.draft.venue.assignments.length === 0) return "尚未選擇場地";
+    if (sectionBlockers.length > 0) {
+      const allMissing = sectionBlockers.every((b) => b.code.startsWith("missing_"));
+      return allMissing ? (sectionBlockers.length === 1 && sectionBlockers[0].code === "missing_venue" ? "尚未選擇場地" : `缺 ${sectionBlockers.length} 項`) : `待修正 ${sectionBlockers.length} 項`;
+    }
+    return READINESS_LABEL[item.state];
+  }
+
+  if (item.id === "import") {
+    const amend = detail.event.operation === "AMEND";
+    if (item.state === "complete") {
+      return !amend && detail.import ? `已完成（${detail.import.rows.length.toLocaleString()} 筆）` : "已完成";
+    }
+    if (item.state === "available") return amend ? "可開始" : "尚未匯入";
+    if (item.state === "needs_attention") return sectionBlockers.length > 0 ? `待修正 ${sectionBlockers.length} 項` : "需要處理";
+    if (sections.event !== "complete" && sections.venue !== "complete") return "需先填活動與場地";
+    return sections.event !== "complete" ? "需先完成活動" : "需先選擇場地";
+  }
+
+  if (item.id === "map") {
+    const expectedMaps = detail.draft ? detail.draft.event.days.length * detail.draft.venue.assignments.length : 0;
+    const missingMaps = sectionBlockers.filter((b) => b.code === "missing_map").length;
+    const missingBooths = sectionBlockers.filter((b) => b.code === "missing_booth").reduce((sum, b) => sum + (b.count ?? 0), 0);
+    if (item.state === "complete") return expectedMaps > 0 ? `已完成（${expectedMaps} 張）` : "已完成";
+    if (item.state === "available") return expectedMaps > 0 ? `待建立 ${expectedMaps} 張` : "可開始";
+    if (item.state === "needs_attention") {
+      if (missingMaps > 0 && expectedMaps > 0) return `已建 ${Math.max(0, expectedMaps - missingMaps)}/${expectedMaps} 張`;
+      if (missingBooths > 0) return `待補畫 ${missingBooths} 攤`;
+      return sectionBlockers.length > 0 ? `待修正 ${sectionBlockers.length} 項` : "需要處理";
+    }
+    if (sections.event !== "complete") return "需先完成活動";
+    if (sections.venue !== "complete") return "需先選擇場地";
+    return detail.import ? "需先修正名單" : "需先匯入名單";
+  }
+
+  // review
+  if (item.state === "complete") return "已完成";
+  if (item.state === "blocked") {
+    if (sections.event !== "complete") return "需先完成活動";
+    if (sections.venue !== "complete") return "需先選擇場地";
+    if (sections.import !== "complete") return detail.import ? "需先修正名單" : "需先匯入名單";
+    const missingMaps = readiness.blockers.filter((b) => b.section === "map" && b.code === "missing_map").length;
+    return missingMaps > 0 ? `差 ${missingMaps} 張地圖` : "需先修正地圖";
+  }
   const status = detail.event.status;
   if (status === "submitted") return "審閱中";
   if (status === "approved") return "等待發布";
   if (status === "publishing") return "發布中";
-  // Who may press 送出審閱 is the panel's to say; the rail only reports that
-  // this version passed, which is true whoever is reading it.
   if ((status === "draft" || status === "changes_requested")
-    && !detail.workspace.readiness.blockers.some((blocker) => blocker.code === "validation_required")) return "檢查通過";
+    && !readiness.blockers.some((blocker) => blocker.code === "validation_required")) return "檢查通過";
   return READINESS_LABEL[item.state];
 }
 export const STATUS_LABEL: Record<OrganizerEventSummary["status"], string> = {
@@ -155,13 +198,6 @@ export function organizerIssueMessage(
     return `${organizerVenueSpaceLabel(catalog, issue.target)}：${issue.message}`;
   }
   return issue.message;
-}
-
-export function organizerGuidedDraftIssues(draft: OrganizerEventDraft, task: OrganizerGuidedTask, catalog: OrganizerVenueCatalog) {
-  const issues = organizerGuidedTaskIssues(draft, task);
-  return task === "venue"
-    ? [...issues, ...validateOrganizerVenueCatalogAssignments(draft.venue.assignments, catalog)]
-    : issues;
 }
 
 export function takeLoginToken() {

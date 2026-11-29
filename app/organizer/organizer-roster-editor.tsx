@@ -25,10 +25,11 @@ const readPageSize = (): PageSize => {
   try { const saved = localStorage.getItem(PAGE_SIZE_KEY); return saved === "all" ? "all" : saved === "25" ? 25 : saved === "50" ? 50 : 100; } catch { return 100; }
 };
 
-export function SavedImportList({ detail, onChanged, onDirtyChange, onSaveReady, onLocate, onImport }: {
+export function SavedImportList({ detail, onChanged, onDirtyChange, onSaveReady, onLocate, onImport, onNextSection }: {
   detail: OrganizerEventDetail; onChanged: () => Promise<void>; onDirtyChange: (dirty: boolean) => void;
   onSaveReady: (save: (() => Promise<boolean>) | null) => void;
   onLocate: (location: OrganizerMapLocation) => void; onImport: () => void;
+  onNextSection?: () => void;
 }) {
   const [entries, setEntries] = useState(() => entriesOf(detail.import?.rows ?? []));
   // A view snapshot keeps an edited row under the cursor until an explicit filter/sort or save.
@@ -271,7 +272,8 @@ export function SavedImportList({ detail, onChanged, onDirtyChange, onSaveReady,
       }}>{[25, 50, 100].map(item => <option key={item} value={item}>{item} 筆</option>)}<option value="all" disabled={visible.length > ALL_ROWS_LIMIT}>{visible.length > ALL_ROWS_LIMIT ? `全部（${ALL_ROWS_LIMIT} 筆以內）` : "全部"}</option></select></label>
       {visible.length > 0 && <span>第 {(shownPage * size + 1).toLocaleString()}–{Math.min(visible.length, (shownPage + 1) * size).toLocaleString()} 筆，共 {visible.length.toLocaleString()} 筆</span>}
       <button type="button" className={styles.ghost} disabled={shownPage === 0} onClick={() => setPage(shownPage - 1)}>上一頁</button><span>{shownPage + 1} / {pages}</span><button type="button" className={styles.ghost} disabled={shownPage + 1 >= pages} onClick={() => setPage(shownPage + 1)}>下一頁</button></div>
-      {(dirty || needsAreaUpdate || conflict) && <div className={styles.row}><span>尚未儲存</span><button type="button" disabled={!editable || !!busy || conflict || refreshRequired || errors.size > 0 || !!limitError} onClick={() => void save()}>{busy === "save" ? "儲存中…" : "儲存變更"}</button><button type="button" className={styles.secondary} disabled={!!busy} onClick={() => setPending("discard")}>{busy === "reload" ? "重新讀取中…" : "放棄變更"}</button></div>}
+      {(dirty || needsAreaUpdate || conflict) ? <div className={styles.row}><span>尚未儲存</span><button type="button" disabled={!editable || !!busy || conflict || refreshRequired || errors.size > 0 || !!limitError} onClick={() => void save()}>{busy === "save" ? "儲存中…" : "儲存變更"}</button><button type="button" className={styles.secondary} disabled={!!busy} onClick={() => setPending("discard")}>{busy === "reload" ? "重新讀取中…" : "放棄變更"}</button></div>
+        : done && onNextSection ? <div className={styles.row}><button type="button" onClick={onNextSection}>前往地圖</button></div> : null}
     </div>
     {pending && <RosterDialog title="尚有未儲存變更" busy={!!busy} onClose={() => setPending(null)}><p>{pending === "discard" ? "放棄目前修改並重新讀取名單？" : "先儲存目前修改，再繼續操作。"}</p><div className={styles.row}>
       {pending !== "discard" && <button type="button" disabled={!!busy || conflict || errors.size > 0 || !!limitError} onClick={() => { void save().then(ok => { if (ok) perform(pending); }); }}>儲存並繼續</button>}
