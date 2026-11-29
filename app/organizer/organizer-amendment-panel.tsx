@@ -9,6 +9,8 @@ import {
 } from "../organizer-client";
 import type { EventImage } from "../event-image";
 import { EventImageField, EventImagePreview } from "./organizer-event-image";
+import { organizerPublishedAreaIds } from "../organizer-event";
+import { organizerVenueSpaceLabel } from "./organizer-shared";
 import styles from "./organizer.module.css";
 
 const KIND_LABEL = { withdrawn: "退出", released: "換手", moved: "移動／重編號", added: "新增" };
@@ -33,6 +35,20 @@ function settingsForm(detail: OrganizerAmendmentDetail): SettingsForm {
   };
 }
 
+/** A destination area names its 場地 when the event has several, and an
+ * undivided one reads 無分區 rather than the internal `ALL`. */
+function withAreaNames(detail: OrganizerEventDetail, baseline: OrganizerAmendmentDetail["baseline"]): OrganizerAmendmentDetail["baseline"] {
+  const { assignments } = detail.draft.venue;
+  const { draftOf } = organizerPublishedAreaIds(assignments);
+  return { ...baseline, event: { ...baseline.event, areas: baseline.event.areas.map((area) => {
+    const source = draftOf(area.id);
+    const assignment = source && assignments.find((item) => item.venueSpaceId === source.venueSpaceId);
+    if (!assignment) return area;
+    const name = assignment.areaMode === "none" ? "無分區" : area.label ?? area.name ?? area.id;
+    return { ...area, label: assignments.length > 1 ? `${organizerVenueSpaceLabel(detail.venueCatalog, assignment.venueSpaceId)}・${name}` : name };
+  }) } };
+}
+
 export function OrganizerAmendmentPanel({ detail, onChanged, onDirtyChange, onSaveReady }: {
   detail: OrganizerEventDetail;
   onChanged: () => Promise<void>;
@@ -52,6 +68,7 @@ export function OrganizerAmendmentPanel({ detail, onChanged, onDirtyChange, onSa
   const changesDirty = loaded !== null && JSON.stringify(changes) !== JSON.stringify(loaded.changes);
   const settingsDirty = loaded !== null && settings !== null && JSON.stringify(settings) !== JSON.stringify(settingsForm(loaded));
   const dirty = changesDirty || settingsDirty || formDirty;
+  const formBaseline = useMemo(() => loaded && withAreaNames(detail, loaded.baseline), [detail, loaded]);
   useEditorSaveStatus(dirty, busy, detail.event.updatedAt);
   useEffect(() => {
     let active = true;
@@ -108,7 +125,7 @@ export function OrganizerAmendmentPanel({ detail, onChanged, onDirtyChange, onSa
       <p>來源：{new Date(loaded.baseline.publishedAt).toLocaleString("zh-TW")} 發布的內容。此修正尚未變更公開活動。</p>
       {conflict && <div className={styles.subpanel}><p>其他人已修改內容或權限已變更。你的輸入仍保留在此頁，請先核對；重新讀取會捨棄尚未儲存的修正。</p><button type="button" disabled={busy} onClick={() => void reload()}>捨棄未儲存修正並讀取最新版本</button></div>}
       {settings && <SettingsFields candidateId={detail.event.id} baseline={loaded.baseline} value={settings} disabled={!editable || busy || conflict} onChange={setSettings} />}
-      {editable && <AmendmentForm key={formKey} baseline={loaded.baseline} initial={editing === null ? null : changes[editing]}
+      {editable && formBaseline && <AmendmentForm key={formKey} baseline={formBaseline} initial={editing === null ? null : changes[editing]}
         disabled={busy || conflict} onDirty={setFormDirty}
         onCancel={resetForm} onAdd={(change) => {
           setChanges((current) => editing === null ? [...current, change] : current.map((item, index) => index === editing ? change : item));
