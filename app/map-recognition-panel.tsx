@@ -6,6 +6,7 @@ import type { RecognitionInput } from "./map-auto-recognition/editor";
 import type { MapAuthoringState } from "./map-authoring-state";
 import { adoptRecognitionDraft, recognitionChoiceKey, type RecognitionChoice } from "./map-recognition-draft";
 import { adoptRecognitionPreview, recognitionWarnings, type RecognitionPreview } from "./map-recognition-review";
+import { parseRowPaste, rowPastePrompt, rowPasteReport, segmentCodes, setPasteLineFrame, type PasteLineError, type PastedSegment } from "./map-row-paste";
 import styles from "./map-recognition-panel.module.css";
 
 type Props = { active: boolean; layout: EventMapLayout; authoring: MapAuthoringState; backgroundImageUrl: string; boothCodes: readonly string[]; paused?: boolean; onApply: (layout: EventMapLayout) => void };
@@ -34,6 +35,11 @@ export default function MapRecognitionPanel({ active, layout, authoring, backgro
   const [focus, setFocus] = useState<string | null>(null);
   const [showNumbers, setShowNumbers] = useState(true);
   const [base, setBase] = useState({ layout, authoring });
+  const [pasteText, setPasteText] = useState("");
+  const [pasteErrors, setPasteErrors] = useState<PasteLineError[]>([]);
+  const [unframed, setUnframed] = useState<PastedSegment[]>([]);
+  const [framing, setFraming] = useState<PastedSegment | null>(null);
+  const [frameDraft, setFrameDraft] = useState<MapRect | null>(null);
   const [wasActive, setWasActive] = useState(active);
   const worker = useRef<Worker | null>(null);
   const pendingApply = useRef(false);
@@ -109,7 +115,8 @@ export default function MapRecognitionPanel({ active, layout, authoring, backgro
     container.scrollTop += target.top - box.top - container.clientHeight / 2 + target.height / 2;
     button.focus({ preventScroll: true });
   };
-  const view = focused && !selecting ? { x: focused.x - 20, y: focused.y - 20, width: focused.width + 40, height: focused.height + 40 } : { x: 0, y: 0, width: layout.width, height: layout.height };
+  const drawing = selecting || !!framing;
+  const view = focused && !drawing ? { x: focused.x - 20, y: focused.y - 20, width: focused.width + 40, height: focused.height + 40 } : { x: 0, y: 0, width: layout.width, height: layout.height };
   const run = () => {
     if (busy || paused) return;
     invalidate(); setSelecting(false);
@@ -136,6 +143,23 @@ export default function MapRecognitionPanel({ active, layout, authoring, backgro
       task.postMessage(input, [data.buffer]);
     } catch { cancel(); setMessage("無法辨識這張圖片，請重新上傳或縮小範圍後再試。"); }
   };
+  /* Pasted lines enter the same review as recognition, so they are checked
+   * against the current map and adopted in batches the same way. */
+  const buildPaste = (text: string) => {
+    if (!source || busy) return;
+    invalidate(); setSelecting(false); setFraming(null); setFrameDraft(null);
+    const parsed = parseRowPaste(text);
+    const built = rowPasteReport(parsed.segments, layout, { width: source.naturalWidth, height: source.naturalHeight });
+    setPasteErrors([...parsed.errors, ...built.errors].sort((a, b) => a.line - b.line));
+    setUnframed(built.unframed);
+    if (built.report) { setPreview({ base: layout, report: built.report, adopted: [] }); setMessage("請逐段核對位置與編號方向，再勾選採用。"); }
+    else if (!parsed.segments.length && !parsed.errors.length) setMessage("請先貼上排段。");
+  };
+  const copyPrompt = () => {
+    if (!source) return;
+    navigator.clipboard.writeText(rowPastePrompt({ width: source.naturalWidth, height: source.naturalHeight }, boothCodes))
+      .then(() => setMessage("已複製提示詞。連同配置圖一起交給 LLM，再把回覆貼到下方。"), () => setMessage("無法存取剪貼簿，請改用支援的瀏覽器。"));
+  };
   const point = (event: PointerEvent<SVGSVGElement>) => {
     const node = svg.current!, matrix = node.getScreenCTM();
     const p = node.createSVGPoint(); p.x = event.clientX; p.y = event.clientY;
@@ -143,10 +167,12 @@ export default function MapRecognitionPanel({ active, layout, authoring, backgro
     return { x: Math.max(0, Math.min(source!.naturalWidth, mapped.x / layout.width * source!.naturalWidth)), y: Math.max(0, Math.min(source!.naturalHeight, mapped.y / layout.height * source!.naturalHeight)) };
   };
   const moveCrop = (event: PointerEvent<SVGSVGElement>) => {
-    if (!selecting || !source || drag.current?.id !== event.pointerId) return;
+    if (!drawing || !source || drag.current?.id !== event.pointerId) return null;
     const start = drag.current, end = point(event);
     const x = Math.floor(Math.min(start.x, end.x)), y = Math.floor(Math.min(start.y, end.y));
-    setCrop({ x, y, width: Math.max(1, Math.ceil(Math.max(start.x, end.x)) - x), height: Math.max(1, Math.ceil(Math.max(start.y, end.y)) - y) });
+    const rect = { x, y, width: Math.max(1, Math.ceil(Math.max(start.x, end.x)) - x), height: Math.max(1, Math.ceil(Math.max(start.y, end.y)) - y) };
+    if (framing) setFrameDraft(rect); else setCrop(rect);
+    return rect;
   };
   const apply = () => {
     if (!preview || !report || busy || paused || pendingApply.current) return;
@@ -177,7 +203,19 @@ export default function MapRecognitionPanel({ active, layout, authoring, backgro
         <label>攤位代碼或範圍<textarea ref={listField} value={list} rows={4} onChange={event => { invalidate(); setList(event.target.value); }} /></label>
         {!!roster && <button type="button" onClick={() => { invalidate(); setList(roster); }}>重新帶入活動清單</button>}
       </details>
+      <details><summary>貼上排段</summary>
+        <p>每行一段攤位：排標籤、起始代碼~結束代碼、起始代碼所在的一端（上下左右），可再加外框 x y 寬 高（配置圖像素）。例：A A17~A32 上 120 360 24 220。可先複製提示詞，連同配置圖交給 LLM 標記。</p>
+        <div className={styles.controls}><button type="button" disabled={!source} onClick={copyPrompt}>複製提示詞</button></div>
+        <label>排段<textarea value={pasteText} rows={6} spellCheck={false} onChange={event => setPasteText(event.target.value)} /></label>
+        <div className={styles.controls}><button type="button" disabled={!source || busy || !pasteText.trim()} onClick={() => buildPaste(pasteText)}>建立預覽</button></div>
+        {!!pasteErrors.length && <ul className={styles.pasteErrors}>{pasteErrors.map(error => <li key={`${error.line}-${error.message}`}>第 {error.line} 行：{error.message}</li>)}</ul>}
+        {!!unframed.length && <div><p>這些行沒有外框，請在下方配置圖框出整段攤位：</p>
+          {unframed.map(segment => <div key={segment.line} className={styles.controls}><span>第 {segment.line} 行 · {segment.label} 排 {segmentCodes(segment)}</span>
+            <button type="button" aria-pressed={framing?.line === segment.line} onClick={() => { setSelecting(false); setFocus(null); setFrameDraft(null); setFraming(framing?.line === segment.line ? null : segment); }}>框選</button></div>)}
+        </div>}
+      </details>
       {message && <p role="status">{message}</p>}
+      {framing && <p>在下方配置圖拖曳框住第 {framing.line} 行（{segmentCodes(framing)}）的整段攤位，放開即完成。</p>}
       {selecting && <p>在下方配置圖拖曳框選，或輸入原圖像素範圍。框選局部時，請在「辨識用攤位清單」只保留範圍內的攤位。</p>}
       {source && selecting && <div className={styles.controls}>{(["x", "y", "width", "height"] as const).map((axis, index) => <label key={axis}>{["左側", "上緣", "寬度", "高度"][index]}<input type="number" min={index < 2 ? 0 : 1} value={(crop ?? { x: 0, y: 0, width: source.naturalWidth, height: source.naturalHeight })[axis]} onChange={event => {
         const next = { ...(crop ?? { x: 0, y: 0, width: source.naturalWidth, height: source.naturalHeight }), [axis]: Math.max(index < 2 ? 0 : 1, Math.round(Number(event.target.value))) };
@@ -186,9 +224,9 @@ export default function MapRecognitionPanel({ active, layout, authoring, backgro
       }} /></label>)}</div>}
       <div className={styles.review}>
         <div><div className={styles.controls}><button type="button" onClick={() => setFocus(null)}>查看全圖</button><label><input type="checkbox" checked={showNumbers} onChange={event => setShowNumbers(event.target.checked)} />顯示推測編號</label></div>
-          <svg ref={svg} className={selecting ? styles.crop : styles.preview} role="group" aria-label="辨識草稿預覽" viewBox={`${view.x} ${view.y} ${view.width} ${view.height}`} onPointerDown={event => { if (!selecting || !source || event.button !== 0) return; event.preventDefault(); drag.current = { ...point(event), id: event.pointerId }; event.currentTarget.setPointerCapture(event.pointerId); }} onPointerMove={moveCrop} onPointerUp={event => { moveCrop(event); drag.current = null; if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId); }} onPointerCancel={() => { drag.current = null; }}>
+          <svg ref={svg} className={drawing ? styles.crop : styles.preview} role="group" aria-label="辨識草稿預覽" viewBox={`${view.x} ${view.y} ${view.width} ${view.height}`} onPointerDown={event => { if (!drawing || !source || event.button !== 0) return; event.preventDefault(); drag.current = { ...point(event), id: event.pointerId }; event.currentTarget.setPointerCapture(event.pointerId); }} onPointerMove={moveCrop} onPointerUp={event => { const rect = moveCrop(event); drag.current = null; if (framing && rect && rect.width >= 3 && rect.height >= 3) { const text = setPasteLineFrame(pasteText, framing.line, rect); setPasteText(text); buildPaste(text); } if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId); }} onPointerCancel={() => { drag.current = null; }}>
             <image href={backgroundImageUrl} x="0" y="0" width={layout.width} height={layout.height} preserveAspectRatio="none" />
-            {!selecting && candidates.map(item => {
+            {!drawing && candidates.map(item => {
               const key = recognitionChoiceKey(item.choice), state = itemState(key);
               const row = item.choice.kind === "row" ? report?.layout.rows[item.choice.index] : null;
               const unmatched = !!row?.label.startsWith("?");
@@ -203,6 +241,7 @@ export default function MapRecognitionPanel({ active, layout, authoring, backgro
               </g>;
             })}
             {focused && <rect {...focused} className={styles.focusedRect} fill="none" stroke="#202a35" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />}
+            {framing && frameDraft && source && <rect x={frameDraft.x / source.naturalWidth * layout.width} y={frameDraft.y / source.naturalHeight * layout.height} width={frameDraft.width / source.naturalWidth * layout.width} height={frameDraft.height / source.naturalHeight * layout.height} fill="#3f7a5e20" stroke="#3f7a5e" strokeWidth={2} />}
             {crop && source && <rect x={crop.x / source.naturalWidth * layout.width} y={crop.y / source.naturalHeight * layout.height} width={crop.width / source.naturalWidth * layout.width} height={crop.height / source.naturalHeight * layout.height} fill="#3f7a5e20" stroke="#3f7a5e" strokeWidth={2} />}
           </svg>
         </div>
