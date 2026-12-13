@@ -68,7 +68,14 @@ const AREA_FILLS = {
   block: "#DFE2E6",
   track: "#C4E6C7",
   courtyard: "#F8F7F2",
+  station: "#F9D7DC",
 } as const;
+
+/** Courtyards get a dashed edge; stations a thin rail-red rim. */
+const AREA_EDGES: Partial<Record<keyof typeof AREA_FILLS, { stroke: string; strokeWidth: number; strokeDasharray?: string }>> = {
+  courtyard: { stroke: "#94A3B8", strokeWidth: 1.2, strokeDasharray: "4,3" },
+  station: { stroke: "#E8A3AD", strokeWidth: 1 },
+};
 
 /**
  * Pure 2.5D schematic SVG renderer for a single venue's campus/buildings.
@@ -323,9 +330,7 @@ export default function VenueOverviewRenderer({
                 key={area.id}
                 points={pointsString(area.points)}
                 fill={fill}
-                stroke={area.kind === "courtyard" ? "#94A3B8" : undefined}
-                strokeWidth={area.kind === "courtyard" ? 1.2 : undefined}
-                strokeDasharray={area.kind === "courtyard" ? "4,3" : undefined}
+                {...AREA_EDGES[area.kind]}
               />
             );
           }
@@ -365,9 +370,7 @@ export default function VenueOverviewRenderer({
                 height={area.rect.height}
                 rx={area.kind === "courtyard" ? 8 : 4}
                 fill={fill}
-                stroke={area.kind === "courtyard" ? "#94A3B8" : undefined}
-                strokeWidth={area.kind === "courtyard" ? 1.3 : undefined}
-                strokeDasharray={area.kind === "courtyard" ? "4,3" : undefined}
+                {...AREA_EDGES[area.kind]}
               />
             );
           }

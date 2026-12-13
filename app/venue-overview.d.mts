@@ -7,7 +7,7 @@ export type OverviewEllipse = { cx: number; cy: number; rx: number; ry: number }
 
 export type OverviewArea = {
   id: string;
-  kind: "plaza" | "park" | "corridor" | "block" | "track" | "courtyard";
+  kind: "plaza" | "park" | "corridor" | "block" | "track" | "courtyard" | "station";
   points?: OverviewPoint[];
   rect?: OverviewRect;
   ellipse?: OverviewEllipse;

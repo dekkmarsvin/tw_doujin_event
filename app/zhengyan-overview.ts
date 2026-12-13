@@ -37,7 +37,7 @@ export const zhengyan: ReaderOverview = {
       { id: "east-court", kind: "courtyard", points: points([321, 181], [337, 180], [346, 184], [349, 194], [350, 273], [323, 262]) },
       { id: "greenway", kind: "park", points: points(kulun, [211, 12], [212, 118], [202, 188], [213, 213], [188, 357], [180, 408], [133, 408], lane31, lane27, jiuquan) },
       { id: "station-plaza", kind: "plaza", points: points([181, 129], [196, 16], [217, 18], [202, 109], [243, 102], [250, 140], [219, 180], [204, 198], [171, 195]) },
-      { id: "station", kind: "block", points: points([196, 1], [212, 1], [192.5, 132], [176.5, 132]) },
+      { id: "station", kind: "station", points: points([196, 1], [212, 1], [192.5, 132], [176.5, 132]) },
       { id: "yumen-island", kind: "park", points: points([175, 212], [180, 205], [191, 205], [197, 214], [191, 256], [185, 244]) },
       { id: "west-edge", kind: "block", points: points([0, 0], [55, 0], [52, 4.5], [39.5, 88], [35, 146], [27, 355.5], [25, 408], [0, 408]) },
       { id: "west-north", kind: "block", points: points([52, 4.5], kulun, [179.5, 92], [88, 89], [39.5, 88]) },
