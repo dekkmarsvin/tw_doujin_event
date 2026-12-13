@@ -723,15 +723,25 @@ export default function VenueOverviewRenderer({
               );
             }
             if (station.angle !== undefined && station.length !== undefined) {
-              // The body lies along the line; badge and name read along it, centred.
-              const badge = Math.max(14, station.code.length * 5 + 5);
-              const textWidth = badge + 4 + station.name.length * 10;
+              // The body lies along the line. The code badge stays level and the
+              // name is set upright, one character after another down the body.
+              const radians = (station.angle * Math.PI) / 180;
+              const flip = Math.sin(radians) < 0 ? -1 : 1;
+              const [ux, uy] = [Math.cos(radians) * flip, Math.sin(radians) * flip];
+              const badge = Math.max(14, station.code.length * 4.6 + 4);
+              const chars = [...station.name];
+              const start = -(13 + 4 + chars.length * 11) / 2;
               return (
-                <g key={station.id} transform={`translate(${station.x}, ${station.y}) rotate(${station.angle})`}>
-                  <rect x={-station.length / 2} y={-9} width={station.length} height={18} rx={4} fill="#FBDDE1" stroke={pillColor} strokeWidth={1.3} />
-                  <rect x={-textWidth / 2} y={-6.5} width={badge} height={13} rx={6.5} fill={pillColor} />
-                  <text x={-textWidth / 2 + badge / 2} y={0.5} textAnchor="middle" dominantBaseline="central" fill="#FFFFFF" fontSize={7.5} fontWeight={700}>{station.code}</text>
-                  <text x={-textWidth / 2 + badge + 4} y={0.5} dominantBaseline="central" fontSize={10} fontWeight={700} fill="#1E293B">{station.name}</text>
+                <g key={station.id} transform={`translate(${station.x}, ${station.y})`}>
+                  <rect x={-station.length / 2} y={-10} width={station.length} height={20} rx={4} transform={`rotate(${station.angle})`} fill="#FBDDE1" stroke={pillColor} strokeWidth={1.3} />
+                  <g transform={`translate(${ux * (start + 6.5)}, ${uy * (start + 6.5)})`}>
+                    <rect x={-badge / 2} y={-6.5} width={badge} height={13} rx={6.5} fill={pillColor} />
+                    <text y={0.5} textAnchor="middle" dominantBaseline="central" fill="#FFFFFF" fontSize={7} fontWeight={700}>{station.code}</text>
+                  </g>
+                  {chars.map((char, index) => {
+                    const along = start + 17 + 5.5 + index * 11;
+                    return <text key={index} x={ux * along} y={uy * along} textAnchor="middle" dominantBaseline="central" fontSize={10} fontWeight={700} fill="#1E293B">{char}</text>;
+                  })}
                 </g>
               );
             }
