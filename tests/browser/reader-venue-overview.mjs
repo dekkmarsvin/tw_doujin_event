@@ -288,7 +288,7 @@ try {
   }
   // Exercise the published Pier-2 orientation with the local multi-hall maps.
   {
-    const page = await browser.newPage({ viewport: { width: 1120, height: 800 }, reducedMotion: "no-preference", locale: "zh-TW" });
+    const page = await browser.newPage({ viewport: { width: 1120, height: 800 }, hasTouch: true, reducedMotion: "no-preference", locale: "zh-TW" });
     const fixture = async file => JSON.parse((await readFile(new URL(`../../fixtures/events/sample-multi/${file}.json`, import.meta.url), "utf8"))
       .replaceAll("sample-campus", "venue-ac2dcb26-164f-4e43-bd42-918dabb59511").replaceAll("building-b", "p2"));
     const events = [{ definition: await fixture("event"), references: await fixture("reference-records") }];
@@ -325,7 +325,9 @@ try {
     await turning();
     await floor.waitFor({ state: "hidden" });
     await capture("2-campus");
-    await page.locator('[data-overview-venue-space="hall-b"]').click();
+    const hallB = page.locator('[data-overview-venue-space="hall-b"]');
+    const hallBox = await hallB.boundingBox();
+    await hallB.click();
     await turning();
     await pause(page, 110); // Capture the turn midway, before the roof fades.
     await capture("3-flight");
@@ -334,6 +336,24 @@ try {
     await capture("4-arrival");
     assert.equal(await page.locator('[data-slot-code="A01"]').count(), 0, "the flight leaves the previous hall behind");
     assert.ok(await page.locator('[data-slot-code="B01"]').isVisible(), "the selected hall is interactive after landing");
+    // Tapping to skip the motion must not select whatever appears under that finger.
+    const booth = page.locator('[data-slot-code="B01"]');
+    const boothBox = await booth.boundingBox();
+    const tapDuringTurn = async box => {
+      await turning();
+      await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+    };
+    await trigger.tap();
+    await tapDuringTurn(hallBox);
+    await floor.waitFor({ state: "hidden", timeout: 2000 });
+    assert.ok(await hallB.isVisible(), "skipping the return leaves the campus open");
+    await hallB.tap();
+    await tapDuringTurn(boothBox);
+    await overview.waitFor({ state: "detached" });
+    assert.ok(!page.url().includes("selectedCircle="), "skipping entry leaves the booth unselected");
+    await booth.tap();
+    await page.waitForURL(/selectedCircle=/);
+    await page.keyboard.press("Escape");
     await page.emulateMedia({ reducedMotion: "reduce" });
     await trigger.click();
     await overview.waitFor();

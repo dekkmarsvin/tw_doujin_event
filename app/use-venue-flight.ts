@@ -104,15 +104,28 @@ export function useVenueFlight(
     };
     // useMapViewport schedules the new hall's initial fit in the first frame.
     let frame = arrived ? undefined : requestAnimationFrame(() => { frame = requestAnimationFrame(() => animate(phase)); });
+    const canvas = layer.current?.parentElement;
+    // A touch that skips the moving map can synthesize a click on the hall
+    // or booth that appears underneath. Consume only that touch, never controls.
+    const pointerDown = (event: PointerEvent) => {
+      if (event.pointerType !== "touch" || event.target !== canvas) cancel();
+    };
+    const skipFlight = (event: TouchEvent) => {
+      if (event.target !== canvas) return;
+      event.preventDefault();
+      cancel();
+    };
     window.addEventListener("resize", cancel);
-    window.addEventListener("pointerdown", cancel, true);
+    window.addEventListener("pointerdown", pointerDown, true);
+    canvas?.addEventListener("touchstart", skipFlight, { passive: false });
     if (arrived) window.addEventListener("wheel", cancel, true);
     return () => {
       window.clearTimeout(timeout);
       if (frame !== undefined) cancelAnimationFrame(frame);
       animations.forEach(animation => { animation.onfinish = null; animation.cancel(); });
       window.removeEventListener("resize", cancel);
-      window.removeEventListener("pointerdown", cancel, true);
+      window.removeEventListener("pointerdown", pointerDown, true);
+      canvas?.removeEventListener("touchstart", skipFlight);
       window.removeEventListener("wheel", cancel, true);
     };
   }, [phase, layout, orientation, layer, floor, current, cancel]);
