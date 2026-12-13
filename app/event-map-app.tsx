@@ -7,6 +7,8 @@ import { createPortal } from "react-dom";
 import { useMapViewport } from "./use-map-viewport";
 import AccessibleEventMapRenderer from "./accessible-event-map-renderer";
 import VenueOverviewRenderer from "./venue-overview-renderer";
+import { readerOverview } from "./reader-venue-overview";
+import { useVenueFlight } from "./use-venue-flight";
 import { loadStaticEventMapResource } from "./static-event-map-client";
 import type { PublishedEventMap } from "./event-map";
 import { placementStatusLabel, resolveCircleIdAliases, type CircleViewRecord } from "./circle-records";
@@ -150,7 +152,7 @@ function EventMapWorkspace({ event, onChooseEvent }: { event: EventDefinition; o
   const [mapGestureActive, setMapGestureActive] = useState(false);
   const [venueOverviewOpen, setVenueOverviewOpen] = useState(false);
   const [facilityListOpen, setFacilityListOpen] = useState(false);
-  const venueOverview = event.venueOverview ?? null;
+  const venueOverview = useMemo(() => readerOverview(event), [event]);
   const venueOverviewSpaces = useMemo(
     () => event.venueAssignments.map((item) => ({ venueSpaceId: item.venueSpaceId, name: item.venueSpaceName })),
     [event.venueAssignments],
@@ -242,6 +244,8 @@ function EventMapWorkspace({ event, onChooseEvent }: { event: EventDefinition; o
     fitInVisibleRect,
   } = viewport;
   const { zoom, offset } = mapView;
+  const { start: startFlight, cancel: cancelFlight, orientation, flying, arrived, compass, ring } =
+    useVenueFlight(venueOverview, venueAssignment.venueSpaceId, publishedMap?.layout, venueOverviewLayerRef, floorRef, currentOverviewSpaceRef);
   const interruptPosition = useCallback(() => { restoreInterrupted.current = true; cancelPosition(); setLocatedFacility(null); }, [cancelPosition, setLocatedFacility]);
   const pendingOverviewFocusRestoreRef = useRef(false);
   const restoreFocusAfterOverviewExit = useCallback(() => {
@@ -287,14 +291,16 @@ function EventMapWorkspace({ event, onChooseEvent }: { event: EventDefinition; o
     wheelOverviewRef.current = INITIAL_WHEEL_OVERVIEW_STATE;
     setMapGestureActive(false);
     setFacilityListOpen(false);
+    if (publishedMap) startFlight("out");
     setVenueOverviewOpen(true);
-  }, [fitInVisibleRect, interruptPosition, venueOverview, venueOverviewOpen]);
+  }, [fitInVisibleRect, interruptPosition, publishedMap, startFlight, venueOverview, venueOverviewOpen]);
   const exitVenueOverview = useCallback((restoreFocus = false) => {
     fitInVisibleRect();
     wheelOverviewRef.current = INITIAL_WHEEL_OVERVIEW_STATE;
     pendingOverviewFocusRestoreRef.current = restoreFocus;
+    if (publishedMap) startFlight("in");
     setVenueOverviewOpen(false);
-  }, [fitInVisibleRect]);
+  }, [fitInVisibleRect, publishedMap, startFlight]);
   const facilityDirectory = useMemo(() => publishedMap ? mapFacilityDirectory(publishedMap.layout) : null, [publishedMap]);
   const previousDesktop = useRef<boolean | null>(null);
   useEffect(() => {
@@ -349,6 +355,7 @@ function EventMapWorkspace({ event, onChooseEvent }: { event: EventDefinition; o
       setLocatedFacility(null);
       setFacilityListOpen(false);
       wheelOverviewRef.current = INITIAL_WHEEL_OVERVIEW_STATE;
+      cancelFlight();
       setVenueOverviewOpen(false);
       setRestoreVersion((current) => current + 1);
       if (fromHistory) suppressUrlWrite.current = true;
@@ -368,7 +375,7 @@ function EventMapWorkspace({ event, onChooseEvent }: { event: EventDefinition; o
     const onPopState = () => restore(true);
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
-  }, [cancelPosition, event]);
+  }, [cancelFlight, cancelPosition, event]);
 
   // Apply a shareable circle/booth link as soon as the catalog can resolve it,
   // whether it arrives before or after the snapshot download completes.
@@ -400,10 +407,10 @@ function EventMapWorkspace({ event, onChooseEvent }: { event: EventDefinition; o
       .then((resource) => { if (!cancelled) setLoadedMap({ scopeKey, ...resource }); })
       // Loader errors are internal English ("Failed to fetch", manifest checks);
       // the reader's only action is to retry, so say that and keep the cause in the console.
-      .catch((error) => { if (!cancelled) { console.error(error); setLoadedMap(null); setMapError("retry"); } })
+      .catch((error) => { if (!cancelled) { cancelFlight(); console.error(error); setLoadedMap(null); setMapError("retry"); } })
       .finally(() => { if (!cancelled) setMapLoading(false); });
     return () => { cancelled = true; };
-  }, [day, event, eventId, venueAssignment, mapScopeKey, mapRetry]);
+  }, [cancelFlight, day, event, eventId, venueAssignment, mapScopeKey, mapRetry]);
 
   useEffect(() => {
     if (!planNotice) return;
@@ -452,6 +459,8 @@ function EventMapWorkspace({ event, onChooseEvent }: { event: EventDefinition; o
     const handleWheel = (event: WheelEvent) => {
       if ((event.target as Element).closest("button, input, select, aside, [data-map-tools], [data-map-overlay]")) return;
       event.preventDefault();
+      // The tail of a trackpad gesture should not immediately undo the flight.
+      if (flying && publishedMap) return;
       interruptPosition();
       const rect = map.getBoundingClientRect();
       const multiplier = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? rect.height : 1;
@@ -463,6 +472,7 @@ function EventMapWorkspace({ event, onChooseEvent }: { event: EventDefinition; o
         }
         return;
       }
+      cancelFlight();
       const point = { x: event.clientX - rect.left, y: event.clientY - rect.top };
       const inset = getFloorInset();
       if (!mobileScroll && venueOverview) {
@@ -483,7 +493,7 @@ function EventMapWorkspace({ event, onChooseEvent }: { event: EventDefinition; o
 
     map.addEventListener("wheel", handleWheel, { passive: false });
     return () => map.removeEventListener("wheel", handleWheel);
-  }, [enterVenueOverview, exitVenueOverview, getFloorInset, interruptPosition, mapMinZoom, mapViewRef, setMapView, venueOverview, venueOverviewOpen]);
+  }, [cancelFlight, enterVenueOverview, exitVenueOverview, flying, getFloorInset, interruptPosition, mapMinZoom, mapViewRef, publishedMap, setMapView, venueOverview, venueOverviewOpen]);
 
   useEffect(() => {
     // Hold the URL untouched while the catalog snapshot is still downloading, so
@@ -578,11 +588,12 @@ function EventMapWorkspace({ event, onChooseEvent }: { event: EventDefinition; o
     if (destination.venueSpaceId !== venueAssignment.venueSpaceId) {
       setVenueSpaceId(destination.venueSpaceId);
     }
+    cancelFlight();
     wheelOverviewRef.current = INITIAL_WHEEL_OVERVIEW_STATE;
     setVenueOverviewOpen(false);
     const destinationScope = eventUsesScopedMaps(event) ? `${String(record.day)}\u0000${destination.venueSpaceId}` : eventId;
     focusCode(record.code, destinationScope);
-  }, [day, event, eventId, focusCode, rememberMobileResultScroll, setDay, setDesktopDetailsOpen, setLocatedFacility, setSelectedRecordId, setMobilePanel, setMobileSheetLevel, venueAssignment]);
+  }, [cancelFlight, day, event, eventId, focusCode, rememberMobileResultScroll, setDay, setDesktopDetailsOpen, setLocatedFacility, setSelectedRecordId, setMobilePanel, setMobileSheetLevel, venueAssignment]);
 
   useEffect(() => {
     const key = `${day}|${venueSpaceId}|${genre}|${favoriteOnly}|${query.trim()}|${filtered[0]?.recordId ?? ""}`;
@@ -592,6 +603,7 @@ function EventMapWorkspace({ event, onChooseEvent }: { event: EventDefinition; o
   }, [day, favoriteOnly, filtered, genre, venueSpaceId, query, selectRecord]);
 
   const changeVenueSpace = (nextVenueSpaceId: string) => {
+    cancelFlight();
     historyIntent.current = "push";
     cancelPosition();
     setLocatedFacility(null);
@@ -610,6 +622,7 @@ function EventMapWorkspace({ event, onChooseEvent }: { event: EventDefinition; o
   const clearFilters = () => { clearResultFilters(); setQuery(""); };
   const resetAdvancedSearch = () => { historyIntent.current = "push"; setAdvancedSearch(DEFAULT_ADVANCED_CIRCLE_SEARCH); };
   const resetMap = () => {
+    cancelFlight();
     interruptPosition();
     wheelOverviewRef.current = INITIAL_WHEEL_OVERVIEW_STATE;
     setVenueOverviewOpen(false);
@@ -669,6 +682,7 @@ function EventMapWorkspace({ event, onChooseEvent }: { event: EventDefinition; o
       return;
     }
     changeVenueSpace(nextVenueSpaceId);
+    startFlight("in");
     restoreFocusAfterOverviewExit();
   };
   // On a phone the list needs the map's height, so opening it collapses the
@@ -937,6 +951,7 @@ function EventMapWorkspace({ event, onChooseEvent }: { event: EventDefinition; o
   };
 
   const changeDay = (next: EventDay) => {
+    cancelFlight();
     historyIntent.current = "push";
     cancelPosition();
     setLocatedFacility(null);
@@ -1016,13 +1031,14 @@ function EventMapWorkspace({ event, onChooseEvent }: { event: EventDefinition; o
         <div ref={planPanelRef} id="desktop-panel-plan" className={styles.planPanel} role="tabpanel" aria-labelledby="desktop-tab-plan" hidden={desktopPanel !== "plan"}>{navigationButton}{planningPanel}</div>
       </aside>
       <section className="map-region" aria-label={t("mapRegion")}>
-        <div ref={mapRef} className={`map ${styles.mapCanvas}`} data-details-open={desktop && desktopDetailsOpen && Boolean(selected) || undefined} onPointerDown={handlePointerDown} onPointerMove={handlePointerMove} onPointerUp={handlePointerEnd} onPointerCancel={handlePointerEnd} onLostPointerCapture={handlePointerEnd}>
+        <div ref={mapRef} className={`map ${styles.mapCanvas}`} data-venue-flight={flying || undefined} data-details-open={desktop && desktopDetailsOpen && Boolean(selected) || undefined} onPointerDown={handlePointerDown} onPointerMove={handlePointerMove} onPointerUp={handlePointerEnd} onPointerCancel={handlePointerEnd} onLostPointerCapture={handlePointerEnd}>
           <div ref={toolsRef} className={styles.mapTools} data-map-tools>{renderMapTools()}</div>{desktop && <div ref={fitToolsRef} className={`${styles.mapTools} ${styles.fitTools}`} inert aria-hidden="true" data-map-tools>{renderMapTools(true)}</div>}
-          {publishedMap ? <div ref={floorRef} className={`floor ${styles.vectorFloor} ${mapGestureActive ? styles.mapGestureActive : ""} ${venueOverviewOpen ? styles.vectorFloorHidden : ""}`} aria-hidden={venueOverviewOpen || undefined} inert={venueOverviewOpen || undefined} style={{ width: `${floorWidth}px`, height: `${floorHeight}px`, transform: `translate(${offset.x}px, ${offset.y}px) scale(${zoom})` }}><AccessibleEventMapRenderer eventName={event.name} layout={publishedMap.layout} slots={slots} showMedia={shouldShowMapMedia(zoom)} showAreaRegions={!shouldShowMapMedia(zoom)} areaLabels={Object.fromEntries(event.areas.map((area) => [area.id, area.label]))} labelPresentation={desktop ? { screenScale: floorHeight / publishedMap.layout.height * zoom, targetPx: 12 * fontScale, paddingPx: 2 } : undefined} markerPresentation={{ screenScale: floorHeight / publishedMap.layout.height * zoom, fontScale }} locatedMarker={locatedFacility?.scope === mapScopeKey ? locatedFacility.key : null} onFocusCode={setFocusedCode} onSelect={(code) => { const marker = markersByCode.get(code); if (marker) selectRecord(marker.records[0]); }} /></div> : <div className={styles.mapState}><b>{mapLoading ? t("mapLoading") : t("mapFailed")}</b><span className={mapError ? styles.mapError : ""}>{mapError ? t("mapRetryHint") : t("mapWait")}</span>{!mapLoading && <button onClick={() => setMapRetry((value) => value + 1)}>{t("mapRetry")}</button>}</div>}
-          {venueOverview && venueOverviewOpen && visibleRect && (
-            <div ref={venueOverviewLayerRef} className={styles.venueOverviewLayer} style={{ left: `${visibleRect.x}px`, top: `${visibleRect.y}px`, width: `${visibleRect.width}px`, height: `${visibleRect.height}px` }}>
+          {publishedMap ? <div ref={floorRef} className={`floor ${styles.vectorFloor} ${mapGestureActive ? styles.mapGestureActive : ""} ${venueOverviewOpen ? styles.vectorFloorHidden : ""}`} aria-hidden={venueOverviewOpen || undefined} inert={venueOverviewOpen || flying || undefined} style={{ width: `${floorWidth}px`, height: `${floorHeight}px`, transform: `translate(${offset.x}px, ${offset.y}px) scale(${zoom})` }}><AccessibleEventMapRenderer eventName={event.name} layout={publishedMap.layout} slots={slots} showMedia={shouldShowMapMedia(zoom)} showAreaRegions={!shouldShowMapMedia(zoom)} areaLabels={Object.fromEntries(event.areas.map((area) => [area.id, area.label]))} labelPresentation={desktop ? { screenScale: floorHeight / publishedMap.layout.height * zoom, targetPx: 12 * fontScale, paddingPx: 2 } : undefined} markerPresentation={{ screenScale: floorHeight / publishedMap.layout.height * zoom, fontScale }} locatedMarker={locatedFacility?.scope === mapScopeKey ? locatedFacility.key : null} onFocusCode={setFocusedCode} onSelect={(code) => { const marker = markersByCode.get(code); if (marker) selectRecord(marker.records[0]); }} /></div> : <div className={styles.mapState}><b>{mapLoading ? t("mapLoading") : t("mapFailed")}</b><span className={mapError ? styles.mapError : ""}>{mapError ? t("mapRetryHint") : t("mapWait")}</span>{!mapLoading && <button onClick={() => setMapRetry((value) => value + 1)}>{t("mapRetry")}</button>}</div>}
+          {venueOverview && (venueOverviewOpen || flying) && visibleRect && (
+            <div ref={venueOverviewLayerRef} className={styles.venueOverviewLayer} inert={!venueOverviewOpen} aria-hidden={!venueOverviewOpen || undefined} style={{ left: `${visibleRect.x}px`, top: `${visibleRect.y}px`, width: `${visibleRect.width}px`, height: `${visibleRect.height}px` }}>
               <VenueOverviewRenderer
                 overview={venueOverview}
+                externalCompass={Boolean(orientation)}
                 venueName={venueAssignment.venueName}
                 spaces={venueOverviewSpaces}
                 currentVenueSpaceId={venueAssignment.venueSpaceId}
@@ -1036,8 +1052,19 @@ function EventMapWorkspace({ event, onChooseEvent }: { event: EventDefinition; o
               />
             </div>
           )}
-          {!venueOverviewOpen && selectedMapPoint && selected && <><span className={styles.mobileMapMarker} style={selectedMapPoint} aria-hidden="true" /><div className={styles.mobileMapSelection} style={selectedMapPointStyle}><b>{selected.code}</b><span>{selected.name}</span></div></>}
-          <div ref={controlsRef} className="controls" data-navigation={desktop && navigationMode || undefined} aria-label={t("zoomControls")}><button ref={zoomInButtonRef} type="button" onClick={() => stepZoom(.1)} aria-label={venueOverviewOpen ? t("exitVenueOverview") : t("zoomIn")} title={venueOverviewOpen ? t("exitVenueOverview") : undefined}><UiIcon name="plus" /></button><span>{Math.round(zoom * 100)}%</span><button ref={zoomOutButtonRef} type="button" disabled={venueOverviewOpen} onClick={() => stepZoom(-.1)} aria-label={showOverviewTrigger ? t("venueOverview") : t("zoomOut")} title={showOverviewTrigger ? t("venueOverview") : undefined}><UiIcon name={showOverviewTrigger ? "map" : "minus"} /></button><button ref={fitButtonRef} type="button" className={styles.fitButton} onClick={resetMap} aria-label={t("fitAll")}><UiIcon name="locate" />{!desktop && <span className={styles.fitLabel}>{t("fitAllShort")}</span>}</button>{!venueOverviewOpen && facilityDirectory?.entries.length ? <button ref={facilityTriggerRef} type="button" className={styles.facilityTrigger} aria-expanded={facilityListOpen} aria-controls={facilityListOpen ? facilityPanelId : undefined} onClick={toggleFacilityList}>{desktop && <UiIcon name="map-pin" />}{t("facilities")}</button> : null}{desktop && navigationMode && <button className={styles.exitNavigation} onClick={toggleNavigationMode}>{t("navigationExit")}</button>}</div>{!venueOverviewOpen && facilityListOpen && facilityDirectory?.entries.length ? <MapFacilityPanel id={facilityPanelId} entries={facilityDirectory.entries} legend={facilityDirectory.legend} triggerRef={facilityTriggerRef} onClose={closeFacilityList} onLocate={locateFacility} /> : null}<div className="compass"><small>N</small><UiIcon name="north" /></div>
+          {!venueOverviewOpen && !flying && selectedMapPoint && selected && <><span className={styles.mobileMapMarker} style={selectedMapPoint} aria-hidden="true" /><div className={styles.mobileMapSelection} style={selectedMapPointStyle}><b>{selected.code}</b><span>{selected.name}</span></div></>}
+          {orientation && visibleRect && <>
+            <div className={styles.direction} style={{ top: visibleRect.y + 6, left: visibleRect.x + visibleRect.width - 6 }}>
+              {arrived && publishedMap && <span role="status">{t(orientation.hint)}</span>}
+              <div className={styles.north}>N<div ref={compass} style={{ transform: `rotate(${orientation.north + (venueOverviewOpen ? 0 : orientation.turn)}deg)` }} /></div>
+            </div>
+            {(flying || arrived) && orientation.entry && publishedMap && <span ref={ring} className={styles.entryRing} aria-hidden="true" style={arrived ? {
+              left: getFloorInset().x + offset.x + orientation.entry.x * floorHeight / publishedMap.layout.height * zoom,
+              top: getFloorInset().y + offset.y + orientation.entry.y * floorHeight / publishedMap.layout.height * zoom,
+              transform: "none",
+            } : undefined} />}
+          </>}
+          <div ref={controlsRef} className="controls" data-navigation={desktop && navigationMode || undefined} aria-label={t("zoomControls")}><button ref={zoomInButtonRef} type="button" onClick={() => stepZoom(.1)} aria-label={venueOverviewOpen ? t("exitVenueOverview") : t("zoomIn")} title={venueOverviewOpen ? t("exitVenueOverview") : undefined}><UiIcon name="plus" /></button><span>{Math.round(zoom * 100)}%</span><button ref={zoomOutButtonRef} type="button" disabled={venueOverviewOpen} onClick={() => stepZoom(-.1)} aria-label={showOverviewTrigger ? t("venueOverview") : t("zoomOut")} title={showOverviewTrigger ? t("venueOverview") : undefined}><UiIcon name={showOverviewTrigger ? "map" : "minus"} /></button><button ref={fitButtonRef} type="button" className={styles.fitButton} onClick={resetMap} aria-label={t("fitAll")}><UiIcon name="locate" />{!desktop && <span className={styles.fitLabel}>{t("fitAllShort")}</span>}</button>{!venueOverviewOpen && facilityDirectory?.entries.length ? <button ref={facilityTriggerRef} type="button" className={styles.facilityTrigger} aria-expanded={facilityListOpen} aria-controls={facilityListOpen ? facilityPanelId : undefined} onClick={toggleFacilityList}>{desktop && <UiIcon name="map-pin" />}{t("facilities")}</button> : null}{desktop && navigationMode && <button className={styles.exitNavigation} onClick={toggleNavigationMode}>{t("navigationExit")}</button>}</div>{!venueOverviewOpen && facilityListOpen && facilityDirectory?.entries.length ? <MapFacilityPanel id={facilityPanelId} entries={facilityDirectory.entries} legend={facilityDirectory.legend} triggerRef={facilityTriggerRef} onClose={closeFacilityList} onLocate={locateFacility} /> : null}{!orientation && <div className="compass"><small>N</small><UiIcon name="north" /></div>}
           {desktop && selected && desktopDetailsOpen && <aside ref={detailsRef} className={styles.rightRail} aria-label={t("detailsRail")} onKeyDownCapture={(keyEvent) => { if (keyEvent.key === "Escape" && !showFullDetail && !venueOverviewOpen) { keyEvent.stopPropagation(); closeDetails(); } }}><span className={styles.selectionAnnouncement} role="status">{t("detailsUpdated", { code: selected.code, name: selected.name })}</span><button type="button" className={styles.returnToSearch} onClick={closeDetails}>{desktopPanel === "plan" ? t("backToPlan") : t("backToSearch")}</button><div className={styles.detailSlot}>{detailsPanel}</div></aside>}
         </div>
       </section>

@@ -1,5 +1,6 @@
 import type { RefObject } from "react";
 import { buildBuilding25dPolygons, buildPolygon25dPolygons, type OverviewPoint, type VenueOverviewRecord } from "./venue-overview.mjs";
+import type { ReaderOverview } from "./reader-venue-overview";
 
 export type VenueOverviewSpaceItem = {
   venueSpaceId: string;
@@ -7,7 +8,8 @@ export type VenueOverviewSpaceItem = {
 };
 
 export type VenueOverviewRendererProps = {
-  overview: VenueOverviewRecord;
+  overview: ReaderOverview;
+  externalCompass?: boolean;
   venueName: string;
   spaces: readonly VenueOverviewSpaceItem[];
   currentVenueSpaceId: string;
@@ -73,6 +75,7 @@ const AREA_FILLS = {
  */
 export default function VenueOverviewRenderer({
   overview,
+  externalCompass,
   venueName,
   spaces,
   currentVenueSpaceId,
@@ -199,7 +202,7 @@ export default function VenueOverviewRenderer({
 
     const content = (
       <>
-        {bodyNodes}
+        <g data-building-body="" data-flight-roof={building.id === overview.floorBuildingId || undefined}>{bodyNodes}</g>
         {displayLabel && (
           building.calloutAbove ? (
             <text
@@ -259,6 +262,7 @@ export default function VenueOverviewRenderer({
         ref={isCurrent ? currentSpaceRef : undefined}
         data-overview-building={building.id}
         data-overview-venue-space={spaceId}
+        data-floor-button={overview.floorBuildingId && building.roof === "floor" || undefined}
         data-current={isCurrent ? "true" : undefined}
         role="button"
         tabIndex={0}
@@ -648,6 +652,7 @@ export default function VenueOverviewRenderer({
             );
           }
           if (landmark.kind === "compass") {
+            if (externalCompass) return null;
             return (
               <g key={landmark.id} transform={`translate(${landmark.x}, ${landmark.y})`}>
                 <circle cx={0} cy={0} r={16} fill="rgba(255,255,255,0.92)" stroke="#DADCE0" />

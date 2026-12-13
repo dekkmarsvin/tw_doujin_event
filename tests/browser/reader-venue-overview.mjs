@@ -1,6 +1,6 @@
 // staged-data: multi
 import assert from "node:assert/strict";
-import { mkdir } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 
 const playwright = await import(process.env.PLAYWRIGHT_MODULE || "playwright");
@@ -284,6 +284,59 @@ try {
     assert.equal(recenterMetrics.sheetLevel, "half");
     assert.ok(Math.abs(recenterMetrics.floorCenterX - recenterMetrics.visibleCenterX) < 2, "exit after sheet raise centers horizontally");
     assert.ok(Math.abs(recenterMetrics.floorCenterY - recenterMetrics.visibleCenterY) < 2, "exit after sheet raise centers vertically");
+    await page.close();
+  }
+  // Exercise the published Pier-2 orientation with the local multi-hall maps.
+  {
+    const page = await browser.newPage({ viewport: { width: 1120, height: 800 }, reducedMotion: "no-preference", locale: "zh-TW" });
+    const fixture = async file => JSON.parse((await readFile(new URL(`../../fixtures/events/sample-multi/${file}.json`, import.meta.url), "utf8"))
+      .replaceAll("sample-campus", "venue-ac2dcb26-164f-4e43-bd42-918dabb59511").replaceAll("building-b", "p2"));
+    const events = [{ definition: await fixture("event"), references: await fixture("reference-records") }];
+    await page.addInitScript(data => {
+      const observer = new MutationObserver(() => {
+        if (!document.head) return;
+        observer.disconnect();
+        const block = document.createElement("script");
+        block.type = "application/json";
+        block.id = "published-events";
+        block.textContent = JSON.stringify(data);
+        document.head.append(block);
+      });
+      observer.observe(document, { subtree: true, childList: true });
+    }, events);
+    await page.goto(`${base}/?event=sample-multi`);
+    const overview = page.locator("[data-venue-overview]");
+    const trigger = page.getByRole("button", { name: "園區總覽" });
+    const floor = page.locator(".floor");
+    const capture = stage => page.screenshot({ path: path.join(output, `venue-flight-${stage}.png`) });
+    const turning = () => page.waitForFunction(() => {
+      const element = document.querySelector(".floor");
+      if (!element) return false;
+      const matrix = new DOMMatrix(getComputedStyle(element).transform);
+      return matrix.b < -0.001 && matrix.a > 0.001;
+    }, null, { timeout: 4000 });
+    await trigger.waitFor();
+    await capture("1-indoor");
+    await trigger.click();
+    await turning();
+    await floor.waitFor({ state: "hidden" });
+    await capture("2-campus");
+    await page.locator('[data-overview-venue-space="hall-b"]').click();
+    await turning();
+    await pause(page, 110); // Capture the turn midway, before the roof fades.
+    await capture("3-flight");
+    await overview.waitFor({ state: "detached" });
+    await page.getByText("← 高雄港　輕軌 →").waitFor();
+    await capture("4-arrival");
+    assert.equal(await page.locator('[data-slot-code="A01"]').count(), 0, "the flight leaves the previous hall behind");
+    assert.ok(await page.locator('[data-slot-code="B01"]').isVisible(), "the selected hall is interactive after landing");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await trigger.click();
+    await overview.waitFor();
+    assert.equal(await overview.evaluate(node => node.getAnimations().length), 0);
+    await page.keyboard.press("Escape");
+    await page.getByText("← 高雄港　輕軌 →").waitFor();
+    assert.equal(await floor.evaluate(node => node.getAnimations().length), 0, "reduced motion retains the direction cue without rotating");
     await page.close();
   }
 } finally {

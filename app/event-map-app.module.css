@@ -32,6 +32,22 @@
 .vectorFloor { overflow:hidden; background:#f5f3ed; box-shadow:0 7px 24px #202a3526; }
 .vectorFloor.mapGestureActive { transition:none; }
 .vectorFloorHidden { visibility:hidden; pointer-events:none; }
+.mapCanvas[data-venue-flight] .vectorFloor { visibility:visible; transition:none; pointer-events:none; }
+.mapCanvas[data-venue-flight] .venueOverviewLayer { pointer-events:none; }
+.mapCanvas[data-venue-flight] .venueOverviewLayer :global([data-building-body]) ~ * { opacity:0; }
+.mapCanvas[data-venue-flight] .venueOverviewLayer :global([data-floor-button]) { opacity:0; }
+.mapCanvas[data-venue-flight] .venueOverviewLayer :global([data-flight-roof] [data-roof-lit]) { fill:#e83e78; stroke:#1a73e8; stroke-width:2; }
+.mapCanvas[data-venue-flight] .venueOverviewLayer:not([inert]) { opacity:0; }
+.mapCanvas[data-venue-flight] .vectorFloor:not(.vectorFloorHidden) { opacity:0; }
+.direction { position:absolute; transform:translateX(-100%); z-index:2; display:flex; align-items:center; gap:6px; pointer-events:none; color:#25343f; }
+.direction span,.north { background:#fffffff5; border:1px solid #d4d8dd; box-shadow:0 2px 8px #202a351c; }
+.direction span { border-radius:8px; padding:7px 10px; white-space:nowrap; font-size:calc(13px * var(--ui-font-scale,1)); font-weight:700; }
+.north { position:relative; flex:none; width:42px; height:42px; display:grid; place-items:center; border-radius:50%; font:800 12px/1 var(--font-mono),monospace; }
+.north div { position:absolute; inset:2px; }
+.north div::before,.north div::after { content:""; position:absolute; left:50%; margin-left:-5px; border:5px solid transparent; }
+.north div::before { top:-5px; border-bottom:10px solid #c12349; }
+.north div::after { bottom:-5px; border-top:10px solid #89939a; }
+.entryRing { position:absolute; left:0; top:0; translate:-50% -50%; transform:translate(-100px,-100px); z-index:2; pointer-events:none; border:3px solid #005fc7; outline:2px solid white; border-radius:50%; width:20px; height:20px; box-shadow:0 0 0 6px #207efd4d; }
 .venueOverviewLayer { position:absolute; z-index:1; overflow:hidden; border:1px solid #d4d8dd; border-radius:12px; background:#eff1f3; box-shadow:0 8px 26px #202a351c; }
 .venueOverviewLayer :global([role="button"]:hover [data-roof-lit]),
 .venueOverviewLayer :global([role="button"]:focus-visible [data-roof-lit]) { fill:#f06292; }

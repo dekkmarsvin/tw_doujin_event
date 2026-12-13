@@ -11,6 +11,7 @@ if (!isRunnableDevEnvironment(environment)) throw new Error("Vite SSR test envir
 const runner = vite.environments.ssr.runner;
 
 const { parseEventDefinition } = await runner.import("/app/event-catalog.ts");
+const { readerOverview, venueOrientation } = await runner.import("/app/reader-venue-overview.ts");
 const { resolveOrganizerReferences } = await runner.import("/app/organizer-reference-catalog.ts");
 const { buildApprovedPublicationArtifacts } = await runner.import("/app/publication-artifacts.ts");
 const { createAdminReferenceHandlers } = await runner.import("/app/admin-reference-handlers.ts");
@@ -22,6 +23,44 @@ after(() => vite.close());
 
 const multiEvent = JSON.parse(await readFile(new URL("../fixtures/events/sample-multi/event.json", import.meta.url), "utf8"));
 const multiRefs = JSON.parse(await readFile(new URL("../fixtures/events/sample-multi/reference-records.json", import.meta.url), "utf8"));
+
+test("reader sketches cover only known single-venue assignments and defer to published artwork", () => {
+  const expo = { venueId: "taipei-expo-park-zhengyan-hall", venueSpaceId: "zhengyan-exhibition-area" };
+  const venueId = "taipei-nangang-exhibition-center-hall-1";
+  const floors = ["1f", "4f"].map(floor => ({ venueId, venueSpaceId: venueId + "-" + floor }));
+  const plan = venueAssignments => readerOverview({ venueAssignments });
+  assert.equal(plan([expo]).buildings.find(b => b.venueSpaceId)?.venueSpaceId, expo.venueSpaceId);
+  assert.deepEqual(plan(floors).buildings.filter(b => b.venueSpaceId).map(b => b.venueSpaceId).sort(), floors.map(f => f.venueSpaceId));
+  assert.equal(plan([...floors, expo]), null);
+  assert.equal(plan([...floors, { venueId, venueSpaceId: "other" }]), null);
+  assert.equal(plan(multiEvent.venueAssignments), null);
+  const published = parseEventDefinition(multiEvent, multiRefs);
+  assert.equal(readerOverview(published), published.venueOverview);
+  assert.equal(venueOrientation(published.venueOverview.venueId), null);
+});
+
+test("flight follows the public entrance and the road side on the selected hall's plan", () => {
+  const entry = { kind: "both", label: "一般入口", x: 50, y: 100 };
+  const layout = { floor: { x: 0, y: 0, width: 100, height: 100 }, accessPoints: [
+    { kind: "exit", label: "出入口" }, { kind: "both", label: "成人區出入口" }, entry,
+  ] };
+  const expo = venueOrientation("taipei-expo-park-zhengyan-hall", layout);
+  assert.equal(expo.entry, entry);
+  assert.equal(expo.north + expo.turn, 90);
+  const pier = venueOrientation("venue-ac2dcb26-164f-4e43-bd42-918dabb59511", layout);
+  assert.equal(pier.turn, 90);
+  assert.equal(pier.north + pier.turn, 64);
+  assert.equal(venueOrientation("venue-ac2dcb26-164f-4e43-bd42-918dabb59511", layout, "bike").hint, "bikeDirection");
+  assert.equal(venueOrientation("venue-ac2dcb26-164f-4e43-bd42-918dabb59511", layout, "b4").hint, "b4Direction");
+  const one = "taipei-nangang-exhibition-center-hall-1";
+  const two = "taipei-nangang-exhibition-center-hall-2";
+  assert.equal(venueOrientation(two, layout).turn, 90);
+  entry.y = 0;
+  assert.equal(venueOrientation(one, layout).turn, 90);
+  layout.accessPoints.pop();
+  assert.equal(venueOrientation(one, layout).entry, undefined);
+  assert.equal(venueOrientation(two, layout).turn, 0);
+});
 
 test("single-venue overview eligibility requires single venueId and full assignment coverage", () => {
   const parsed = parseEventDefinition(multiEvent, multiRefs);
