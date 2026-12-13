@@ -68,14 +68,7 @@ const AREA_FILLS = {
   block: "#DFE2E6",
   track: "#C4E6C7",
   courtyard: "#F8F7F2",
-  station: "#F9D7DC",
 } as const;
-
-/** Courtyards get a dashed edge; stations a thin rail-red rim. */
-const AREA_EDGES: Partial<Record<keyof typeof AREA_FILLS, { stroke: string; strokeWidth: number; strokeDasharray?: string }>> = {
-  courtyard: { stroke: "#94A3B8", strokeWidth: 1.2, strokeDasharray: "4,3" },
-  station: { stroke: "#E8A3AD", strokeWidth: 1 },
-};
 
 /**
  * Pure 2.5D schematic SVG renderer for a single venue's campus/buildings.
@@ -330,7 +323,9 @@ export default function VenueOverviewRenderer({
                 key={area.id}
                 points={pointsString(area.points)}
                 fill={fill}
-                {...AREA_EDGES[area.kind]}
+                stroke={area.kind === "courtyard" ? "#94A3B8" : undefined}
+                strokeWidth={area.kind === "courtyard" ? 1.2 : undefined}
+                strokeDasharray={area.kind === "courtyard" ? "4,3" : undefined}
               />
             );
           }
@@ -370,7 +365,9 @@ export default function VenueOverviewRenderer({
                 height={area.rect.height}
                 rx={area.kind === "courtyard" ? 8 : 4}
                 fill={fill}
-                {...AREA_EDGES[area.kind]}
+                stroke={area.kind === "courtyard" ? "#94A3B8" : undefined}
+                strokeWidth={area.kind === "courtyard" ? 1.3 : undefined}
+                strokeDasharray={area.kind === "courtyard" ? "4,3" : undefined}
               />
             );
           }
@@ -606,12 +603,14 @@ export default function VenueOverviewRenderer({
             );
           }
           if (landmark.kind === "exit" && landmark.label) {
-            const w = Math.max(24, landmark.label.length * 11 + 12);
+            // A small sign: exit numbers read 出1, longer names stay as written.
+            const text = landmark.label.length <= 3 ? `出${landmark.label}` : landmark.label;
+            const w = Math.max(18, [...text].length * 7.5 + 5);
             return (
               <g key={landmark.id} transform={`translate(${landmark.x}, ${landmark.y})`}>
-                <rect x={-w / 2} y={-9.5} width={w} height={19} rx={4} fill="#FFFFFF" stroke="#16A34A" strokeWidth={1.3} />
-                <text x={0} y={0.5} textAnchor="middle" dominantBaseline="central" fontSize={9.5} fontWeight={700} fill="#15803D">
-                  {landmark.label}
+                <rect x={-w / 2} y={-6.5} width={w} height={13} rx={3} fill="#16A34A" stroke="#FFFFFF" strokeWidth={1} />
+                <text x={0} y={0.5} textAnchor="middle" dominantBaseline="central" fontSize={8} fontWeight={700} fill="#FFFFFF">
+                  {text}
                 </text>
               </g>
             );
@@ -720,6 +719,19 @@ export default function VenueOverviewRenderer({
                   <rect x={8} y={22} width={badgeWidth} height={12} rx={6} fill={RAIL_COLORS[station.secondaryColor ?? "green"]} />
                   <text x={8 + badgeWidth / 2} y={31} textAnchor="middle" fill="#FFFFFF" fontSize={7.5} fontWeight={700}>{station.secondaryCode}</text>
                   <text x={nameX} y={31} fontSize={10.5} fontWeight={700} fill="#1E293B">{station.secondaryName}</text>
+                </g>
+              );
+            }
+            if (station.angle !== undefined && station.length !== undefined) {
+              // The body lies along the line; badge and name read along it, centred.
+              const badge = Math.max(14, station.code.length * 5 + 5);
+              const textWidth = badge + 4 + station.name.length * 10;
+              return (
+                <g key={station.id} transform={`translate(${station.x}, ${station.y}) rotate(${station.angle})`}>
+                  <rect x={-station.length / 2} y={-9} width={station.length} height={18} rx={4} fill="#FBDDE1" stroke={pillColor} strokeWidth={1.3} />
+                  <rect x={-textWidth / 2} y={-6.5} width={badge} height={13} rx={6.5} fill={pillColor} />
+                  <text x={-textWidth / 2 + badge / 2} y={0.5} textAnchor="middle" dominantBaseline="central" fill="#FFFFFF" fontSize={7.5} fontWeight={700}>{station.code}</text>
+                  <text x={-textWidth / 2 + badge + 4} y={0.5} dominantBaseline="central" fontSize={10} fontWeight={700} fill="#1E293B">{station.name}</text>
                 </g>
               );
             }

@@ -7,7 +7,7 @@ const BUILDING_ID = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 const ORIENTATIONS = new Set(["horizontal", "vertical"]);
 const ROOFS = new Set(["gable", "flat", "dome", "floor"]);
 const BUILDING_KINDS = new Set(["warehouse", "hall", "service", "context"]);
-const AREA_KINDS = new Set(["plaza", "park", "corridor", "block", "track", "courtyard", "station"]);
+const AREA_KINDS = new Set(["plaza", "park", "corridor", "block", "track", "courtyard"]);
 const ROAD_KINDS = new Set(["arterial", "local", "elevated", "path"]);
 const RAIL_COLORS = new Set(["green", "blue", "red", "brown"]);
 const STATION_COLORS = new Set(["green", "blue", "red", "brown"]);
@@ -168,7 +168,7 @@ function validateLayers(value, label, viewBox) {
         requireKeys(
           station,
           ["id", "code", "name", "color", "x", "y"],
-          ["id", "code", "name", "color", "x", "y", "secondaryCode", "secondaryName", "secondaryColor"],
+          ["id", "code", "name", "color", "x", "y", "secondaryCode", "secondaryName", "secondaryColor", "angle", "length"],
           `${label}.rail[${index}].stations[${stationIndex}]`,
         );
         requireText(station.id, `${label}.rail[${index}].stations[${stationIndex}].id`, 64);
@@ -177,6 +177,9 @@ function validateLayers(value, label, viewBox) {
         if (!STATION_COLORS.has(station.color)) fail(`${label}.rail[${index}].stations[${stationIndex}].color is invalid.`);
         requireFinite(station.x, `${label}.rail[${index}].stations[${stationIndex}].x`, 0, viewBox.width);
         requireFinite(station.y, `${label}.rail[${index}].stations[${stationIndex}].y`, 0, viewBox.height);
+        if ((station.angle === undefined) !== (station.length === undefined)) fail(`${label}.rail[${index}].stations[${stationIndex}] needs both angle and length.`);
+        if (station.angle !== undefined) requireFinite(station.angle, `${label}.rail[${index}].stations[${stationIndex}].angle`, -180, 180);
+        if (station.length !== undefined) requireFinite(station.length, `${label}.rail[${index}].stations[${stationIndex}].length`, 1, Math.max(viewBox.width, viewBox.height));
         if (station.secondaryCode !== undefined) requireText(station.secondaryCode, `${label}.rail[${index}].stations[${stationIndex}].secondaryCode`, 12);
         if (station.secondaryName !== undefined) requireText(station.secondaryName, `${label}.rail[${index}].stations[${stationIndex}].secondaryName`, 40);
         if (station.secondaryColor !== undefined && !STATION_COLORS.has(station.secondaryColor)) {

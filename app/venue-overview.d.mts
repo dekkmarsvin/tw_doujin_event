@@ -7,7 +7,7 @@ export type OverviewEllipse = { cx: number; cy: number; rx: number; ry: number }
 
 export type OverviewArea = {
   id: string;
-  kind: "plaza" | "park" | "corridor" | "block" | "track" | "courtyard" | "station";
+  kind: "plaza" | "park" | "corridor" | "block" | "track" | "courtyard";
   points?: OverviewPoint[];
   rect?: OverviewRect;
   ellipse?: OverviewEllipse;
@@ -48,6 +48,9 @@ export type OverviewStation = {
   secondaryName?: string;
   /** Line colour of the secondary code; green (light rail) when absent. */
   secondaryColor?: OverviewRailColor;
+  /** Draw the station as a body along the line, centred on x/y, with the name inside. */
+  angle?: number;
+  length?: number;
 };
 
 export type OverviewRail = {
