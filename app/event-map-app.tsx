@@ -1038,6 +1038,7 @@ function EventMapWorkspace({ event, onChooseEvent }: { event: EventDefinition; o
             <div ref={venueOverviewLayerRef} className={styles.venueOverviewLayer} inert={!venueOverviewOpen} aria-hidden={!venueOverviewOpen || undefined} style={{ left: `${visibleRect.x}px`, top: `${visibleRect.y}px`, width: `${visibleRect.width}px`, height: `${visibleRect.height}px` }}>
               <VenueOverviewRenderer
                 overview={venueOverview}
+                viewport={visibleRect}
                 externalCompass={Boolean(orientation)}
                 venueName={venueAssignment.venueName}
                 spaces={venueOverviewSpaces}

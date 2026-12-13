@@ -39,6 +39,29 @@ test("reader sketches cover only known single-venue assignments and defer to pub
   assert.equal(venueOrientation(published.venueOverview.venueId), null);
 });
 
+test("Yuanshan west lanes change names at both junctions and stay separate from the Yumen bus loop", () => {
+  const { layers } = readerOverview({ venueAssignments: [
+    { venueId: "taipei-expo-park-zhengyan-hall", venueSpaceId: "zhengyan-exhibition-area" },
+  ] });
+  const street = label => layers.roads.find(road => road.label === label).points;
+  const junction = (a, b) => {
+    const point = a.find(p => b.some(q => q.x === p.x && q.y === p.y));
+    assert.ok(point, "roads should meet");
+    return point;
+  };
+  const nine = street("酒泉街9巷"), ten = street("酒泉街10巷"), thirtyOne = street("民族西路31巷");
+  assert.deepEqual(junction(nine, ten), junction(ten, street("酒泉街")));
+  assert.deepEqual(junction(ten, thirtyOne), junction(ten, street("酒泉街10巷27弄")));
+  const minzu = street("民族西路"), yumen = street("玉門街");
+  const rail = junction(minzu, layers.rail[0].points);
+  assert.ok(junction(minzu, thirtyOne).x < rail.x && rail.x < junction(minzu, yumen).x);
+  const loop = street("公車迴轉道");
+  assert.deepEqual(loop[0], loop.at(-1));
+  assert.ok(junction(yumen, loop).y < rail.y);
+  const exit = layers.landmarks.find(l => l.kind === "exit");
+  assert.ok([...yumen, ...loop].every(p => p.y > exit.y), "the road stops south of the station exit");
+});
+
 test("flight follows the public entrance and the road side on the selected hall's plan", () => {
   const entry = { kind: "both", label: "一般入口", x: 50, y: 100 };
   const layout = { floor: { x: 0, y: 0, width: 100, height: 100 }, accessPoints: [

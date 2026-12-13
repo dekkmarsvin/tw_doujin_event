@@ -9,6 +9,7 @@ export type VenueOverviewSpaceItem = {
 
 export type VenueOverviewRendererProps = {
   overview: ReaderOverview;
+  viewport?: { width: number; height: number };
   externalCompass?: boolean;
   venueName: string;
   spaces: readonly VenueOverviewSpaceItem[];
@@ -75,6 +76,7 @@ const AREA_FILLS = {
  */
 export default function VenueOverviewRenderer({
   overview,
+  viewport,
   externalCompass,
   venueName,
   spaces,
@@ -84,6 +86,8 @@ export default function VenueOverviewRenderer({
   onSelectVenueSpace,
 }: VenueOverviewRendererProps) {
   const { width, height } = overview.viewBox;
+  const { scale } = overview;
+  const portrait = viewport && viewport.width < viewport.height ? overview.portrait : undefined;
   const spaceNames = new Map(spaces.map((space) => [space.venueSpaceId, space.name]));
   const layers = overview.layers;
 
@@ -288,11 +292,12 @@ export default function VenueOverviewRenderer({
 
   return (
     <svg
-      viewBox={`0 0 ${width} ${height}`}
+      viewBox={`${portrait?.x ?? 0} 0 ${portrait?.width ?? width} ${height}`}
       preserveAspectRatio="xMidYMid meet"
       role="region"
       aria-label={labels.regionLabel}
-      style={{ width: "100%", height: "100%", display: "block", userSelect: "none" }}
+      style={{ width: "100%", height: "100%", display: "block", userSelect: "none",
+        ...(portrait && viewport && { maxWidth: viewport.height * portrait.width / height, margin: "0 auto" }) }}
       data-venue-overview={overview.venueId}
       data-venue-name={venueName}
     >
@@ -531,6 +536,12 @@ export default function VenueOverviewRenderer({
 
       {/* 6. 地標、道路名與站牌 */}
       <g data-overview-layer="labels" pointerEvents="none">
+        {scale && (
+          <g transform={`translate(${scale.x}, ${scale.y})`} fill="#334155">
+            <path d={`M0 -5 V0 H${50 / scale.metersPerUnit} V-5`} stroke="#334155" fill="none" strokeWidth={1.5} />
+            <text x={25 / scale.metersPerUnit} y={-6} textAnchor="middle" fontSize={11} fontWeight={600}>≈ 50 m</text>
+          </g>
+        )}
         {layers?.roads?.map((road) =>
           road.label && road.labelAt ? (
             <text
@@ -539,7 +550,7 @@ export default function VenueOverviewRenderer({
               y={road.labelAt.y}
               textAnchor="middle"
               dominantBaseline="central"
-              fontSize={road.kind === "local" ? 9.5 : 11.5}
+              fontSize={road.kind === "local" && !portrait ? 9.5 : 11.5}
               fontWeight={600}
               fill={road.kind === "elevated" ? "#334155" : road.kind === "local" ? "#70757A" : "#5F6368"}
               stroke="#FFFFFF"
