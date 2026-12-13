@@ -45,6 +45,8 @@ function nangang(venueId: string): ReaderOverview {
       ],
       landmarks: [
         { id: "park", kind: "label", x: 140, y: 32, label: "三重世貿公園" },
+        // LaLaport sits about 120 m north of the frame, east of the Wenhu line.
+        { id: "lalaport", kind: "label", x: 333, y: 16, label: "↑ LaLaport 南港" },
         { id: "hall", kind: "label", x: hall.x + hall.width / 2, y: hall.y + 22, label: first ? "南港展覽館 1 館" : "南港展覽館 2 館" },
       ],
     },
