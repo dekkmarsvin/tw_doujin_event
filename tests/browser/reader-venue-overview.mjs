@@ -308,19 +308,26 @@ try {
     const overview = page.locator("[data-venue-overview]");
     const trigger = page.getByRole("button", { name: "園區總覽" });
     const floor = page.locator(".floor");
+    const capture = stage => page.screenshot({ path: path.join(output, `venue-flight-${stage}.png`) });
     const turning = () => page.waitForFunction(() => {
       const element = document.querySelector(".floor");
       if (!element) return false;
       const matrix = new DOMMatrix(getComputedStyle(element).transform);
       return matrix.b < -0.001 && matrix.a > 0.001;
     }, null, { timeout: 4000 });
+    await trigger.waitFor();
+    await capture("1-indoor");
     await trigger.click();
     await turning();
     await floor.waitFor({ state: "hidden" });
+    await capture("2-campus");
     await page.locator('[data-overview-venue-space="hall-b"]').click();
     await turning();
+    await pause(page, 110); // Capture the turn midway, before the roof fades.
+    await capture("3-flight");
     await overview.waitFor({ state: "detached" });
     await page.getByText("← 高雄港　輕軌 →").waitFor();
+    await capture("4-arrival");
     assert.equal(await page.locator('[data-slot-code="A01"]').count(), 0, "the flight leaves the previous hall behind");
     assert.ok(await page.locator('[data-slot-code="B01"]').isVisible(), "the selected hall is interactive after landing");
     await page.emulateMedia({ reducedMotion: "reduce" });
