@@ -86,7 +86,6 @@ export default function VenueOverviewRenderer({
   onSelectVenueSpace,
 }: VenueOverviewRendererProps) {
   const { width, height } = overview.viewBox;
-  const { scale } = overview;
   const portrait = viewport && viewport.width < viewport.height ? overview.portrait : undefined;
   const spaceNames = new Map(spaces.map((space) => [space.venueSpaceId, space.name]));
   const layers = overview.layers;
@@ -536,12 +535,6 @@ export default function VenueOverviewRenderer({
 
       {/* 6. 地標、道路名與站牌 */}
       <g data-overview-layer="labels" pointerEvents="none">
-        {scale && (
-          <g transform={`translate(${scale.x}, ${scale.y})`} fill="#334155">
-            <path d={`M0 -5 V0 H${50 / scale.metersPerUnit} V-5`} stroke="#334155" fill="none" strokeWidth={1.5} />
-            <text x={25 / scale.metersPerUnit} y={-6} textAnchor="middle" fontSize={11} fontWeight={600}>≈ 50 m</text>
-          </g>
-        )}
         {layers?.roads?.map((road) =>
           road.label && road.labelAt ? (
             <text
@@ -610,12 +603,14 @@ export default function VenueOverviewRenderer({
             );
           }
           if (landmark.kind === "exit" && landmark.label) {
-            const w = Math.max(24, landmark.label.length * 11 + 12);
+            // A small sign: exit numbers read 出1, longer names stay as written.
+            const text = landmark.label.length <= 3 ? `出${landmark.label}` : landmark.label;
+            const w = Math.max(18, [...text].length * 7.5 + 5);
             return (
               <g key={landmark.id} transform={`translate(${landmark.x}, ${landmark.y})`}>
-                <rect x={-w / 2} y={-9.5} width={w} height={19} rx={4} fill="#FFFFFF" stroke="#16A34A" strokeWidth={1.3} />
-                <text x={0} y={0.5} textAnchor="middle" dominantBaseline="central" fontSize={9.5} fontWeight={700} fill="#15803D">
-                  {landmark.label}
+                <rect x={-w / 2} y={-6.5} width={w} height={13} rx={3} fill="#16A34A" stroke="#FFFFFF" strokeWidth={1} />
+                <text x={0} y={0.5} textAnchor="middle" dominantBaseline="central" fontSize={8} fontWeight={700} fill="#FFFFFF">
+                  {text}
                 </text>
               </g>
             );
@@ -724,6 +719,29 @@ export default function VenueOverviewRenderer({
                   <rect x={8} y={22} width={badgeWidth} height={12} rx={6} fill={RAIL_COLORS[station.secondaryColor ?? "green"]} />
                   <text x={8 + badgeWidth / 2} y={31} textAnchor="middle" fill="#FFFFFF" fontSize={7.5} fontWeight={700}>{station.secondaryCode}</text>
                   <text x={nameX} y={31} fontSize={10.5} fontWeight={700} fill="#1E293B">{station.secondaryName}</text>
+                </g>
+              );
+            }
+            if (station.angle !== undefined && station.length !== undefined) {
+              // The body lies along the line. The code badge stays level and the
+              // name is set upright, one character after another down the body.
+              const radians = (station.angle * Math.PI) / 180;
+              const flip = Math.sin(radians) < 0 ? -1 : 1;
+              const [ux, uy] = [Math.cos(radians) * flip, Math.sin(radians) * flip];
+              const badge = Math.max(14, station.code.length * 4.6 + 4);
+              const chars = [...station.name];
+              const start = -(13 + 4 + chars.length * 11) / 2;
+              return (
+                <g key={station.id} transform={`translate(${station.x}, ${station.y})`}>
+                  <rect x={-station.length / 2} y={-10} width={station.length} height={20} rx={4} transform={`rotate(${station.angle})`} fill="#FBDDE1" stroke={pillColor} strokeWidth={1.3} />
+                  <g transform={`translate(${ux * (start + 6.5)}, ${uy * (start + 6.5)})`}>
+                    <rect x={-badge / 2} y={-6.5} width={badge} height={13} rx={6.5} fill={pillColor} />
+                    <text y={0.5} textAnchor="middle" dominantBaseline="central" fill="#FFFFFF" fontSize={7} fontWeight={700}>{station.code}</text>
+                  </g>
+                  {chars.map((char, index) => {
+                    const along = start + 17 + 5.5 + index * 11;
+                    return <text key={index} x={ux * along} y={uy * along} textAnchor="middle" dominantBaseline="central" fontSize={10} fontWeight={700} fill="#1E293B">{char}</text>;
+                  })}
                 </g>
               );
             }

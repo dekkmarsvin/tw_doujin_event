@@ -1,7 +1,8 @@
 import type { ReaderOverview } from "./reader-venue-overview";
 import type { OverviewBuilding, OverviewPoint } from "./venue-overview.mjs";
 
-// 北朝上。臺北市 114 年地形圖及航測影像 N4050，爭艷館本館與外廊分開描繪。
+// 北朝上，約 1.08 公尺一單位。臺北市 114 年地形圖及航測影像 N4050，爭艷館本館與外廊分開描繪；
+// 地標、園區北側環路與大同大學建物依 Google 地圖校正。
 // https://historygis.udd.gov.taipei/urban/ · https://www.expopark.taipei/FieldInfo_Detail.aspx?n=205&s=1
 type XY = [number, number];
 const points = (...pairs: XY[]) => pairs.map(([x, y]) => ({ x, y }));
@@ -25,19 +26,17 @@ export const zhengyan: ReaderOverview = {
   venueId: "taipei-expo-park-zhengyan-hall",
   viewBox: { width: 544, height: 408 },
   portrait: { x: 54, width: 312 },
-  scale: { x: 76, y: 60, metersPerUnit: 1.0825 },
   layers: {
     areas: [
       { id: "grounds", kind: "park", points: points([191, 0], [544, 0], [544, 41], [446, 362], yumen, [185, 227], [177, 176], [181, 132]) },
       { id: "forecourt", kind: "plaza", points: points([198, 89], [248, 106], [286, 115], [399, 96], [500, 109], [490, 139], [430, 149], [378, 167], [386, 290], [369, 332], [343, 345], [212, 345], [195, 330], [173, 330]) },
       { id: "entry", kind: "corridor", points: points([191, 119], [250, 109], [267, 145], [219, 166], [189, 166]) },
       { id: "campus", kind: "park", points: points([157, 360], [446, 362], [432, 408], [148, 408]) },
-      { id: "east-block", kind: "block", points: points([544, 93], [544, 347], [473, 347]) },
+      { id: "art-park", kind: "park", points: points([544, 93], [544, 347], [473, 347]) },
       { id: "east-south", kind: "block", points: points([463, 376], [544, 376], [544, 408], [450, 408]) },
       { id: "east-court", kind: "courtyard", points: points([321, 181], [337, 180], [346, 184], [349, 194], [350, 273], [323, 262]) },
       { id: "greenway", kind: "park", points: points(kulun, [211, 12], [212, 118], [202, 188], [213, 213], [188, 357], [180, 408], [133, 408], lane31, lane27, jiuquan) },
       { id: "station-plaza", kind: "plaza", points: points([181, 129], [196, 16], [217, 18], [202, 109], [243, 102], [250, 140], [219, 180], [204, 198], [171, 195]) },
-      { id: "station", kind: "block", points: points([193, 1], [208, 1], [192, 134], [177, 132]) },
       { id: "yumen-island", kind: "park", points: points([175, 212], [180, 205], [191, 205], [197, 214], [191, 256], [185, 244]) },
       { id: "west-edge", kind: "block", points: points([0, 0], [55, 0], [52, 4.5], [39.5, 88], [35, 146], [27, 355.5], [25, 408], [0, 408]) },
       { id: "west-north", kind: "block", points: points([52, 4.5], kulun, [179.5, 92], [88, 89], [39.5, 88]) },
@@ -75,9 +74,9 @@ export const zhengyan: ReaderOverview = {
       // 站前廣場只畫步道，南側玉門街公車道折返民族西路。
       { id: "yumen-north", kind: "local", width: 10, points: points([220, 0], [218, 10]) },
       { id: "north-loop", kind: "path", width: 5,
-        points: points([218, 10], [227, 5], [243, 1], [259, 1], [272, 10], [281, 23], [285, 39], [284, 49], [275, 58], [265, 62], [253, 61], [239, 55], [227, 42], [220, 27], [218, 10]) },
+        points: points([218, 10], [224, 5], [252, 3], [277, 6], [287, 14], [292, 30], [294, 49], [290, 59], [277, 65], [257, 64], [240, 59], [227, 47], [220, 32], [219, 16], [218, 10]) },
       { id: "station-walk", kind: "path", width: 5,
-        points: points([206, 23], [199, 75], [190, 119], [185, 139], [179, 175], [176, 191]) },
+        points: points([216, 20], [209, 72], [201, 119], [193, 136], [185, 150], [179, 175], [176, 191]) },
       { id: "plaza-walk", kind: "path", width: 5, points: points(jiuquan, [185, 139], [223, 140], [253, 138]) },
       { id: "garden-walk", kind: "path", width: 5,
         points: points([204, 123], [256, 99], [284, 82], [309, 52], [331, 43], [363, 35], [394, 35], [415, 15], [425, 0]) },
@@ -98,17 +97,17 @@ export const zhengyan: ReaderOverview = {
     ],
     rail: [{
       id: "red", color: "red", points: points([204, 0], [195, 64], [184, 135], [175, 207], [167, 270], viaduct, [151, 408]),
-      stations: [{ id: "yuanshan", name: "捷運圓山站", code: "R14", color: "red", x: 193, y: 74 }],
+      stations: [{ id: "yuanshan", name: "捷運圓山站", code: "R14", color: "red", x: 194.3, y: 66.5, angle: -81.5, length: 132 }],
     }],
     landmarks: [
-      { id: "park", kind: "label", x: 249, y: 40, label: "花博公園圓山園區" },
+      { id: "park", kind: "label", x: 320, y: 20, label: "花博公園圓山園區" },
       { id: "garden", kind: "label", x: 328, y: 87, label: "花海廣場" },
       { id: "entry", kind: "label", x: 264, y: 114, label: "入口廣場" },
-      { id: "station-exit", kind: "exit", x: 206, y: 123, label: "1 號出口" },
-      { id: "family", kind: "label", x: 247, y: 172, label: "中山親子館" },
-      { id: "maji", kind: "label", x: 316, y: 172, label: "MAJI 集食行樂" },
+      { id: "exit-1", kind: "exit", x: 205, y: 124, label: "1" },
+      { id: "exit-2", kind: "exit", x: 180, y: 33, label: "2" },
+      { id: "family", kind: "label", x: 284, y: 175, label: "中山親子館" },
       { id: "courtyard", kind: "label", x: 338, y: 232, label: "中庭", subLabel: "廣場" },
-      { id: "music", kind: "label", x: 403, y: 209, label: "音樂庭園" },
+      { id: "maji", kind: "label", x: 398, y: 224, label: "MAJI", subLabel: "集食行樂" },
     ],
   },
   buildings: [
@@ -120,7 +119,7 @@ export const zhengyan: ReaderOverview = {
     roof("stage", "", points([395.7, 168.4], [409.2, 168.4], [410.6, 190.5], [396.2, 190.8])),
     roof("fashion-pavilion", "流行館", points([429.2, 161], [431.3, 156], [437.6, 153], [463.2, 151.9], [445.2, 218.7], [440.8, 227.1], [431.2, 231.1])),
     roof("south-east", "", points([378, 259.6], [395.9, 256], [418.5, 246.9], [400.3, 264.1], [404, 284.9], [419.1, 289.7], [407.8, 311], [379.4, 299.7])),
-    roof("south-campus", "大同大學", points([252, 375], [346, 376], [346, 402], [251, 400])),
+    roof("south-campus", "大同大學", points([263, 376], [323, 375], [324, 397], [264, 398])),
     {
       id: "expo-main", label: "爭艷館", venueSpaceId: "zhengyan-exhibition-area",
       kind: "hall", roof: "flat", orientation: "vertical",
