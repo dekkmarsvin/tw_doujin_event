@@ -86,7 +86,6 @@ export default function VenueOverviewRenderer({
   onSelectVenueSpace,
 }: VenueOverviewRendererProps) {
   const { width, height } = overview.viewBox;
-  const { scale } = overview;
   const portrait = viewport && viewport.width < viewport.height ? overview.portrait : undefined;
   const spaceNames = new Map(spaces.map((space) => [space.venueSpaceId, space.name]));
   const layers = overview.layers;
@@ -536,12 +535,6 @@ export default function VenueOverviewRenderer({
 
       {/* 6. 地標、道路名與站牌 */}
       <g data-overview-layer="labels" pointerEvents="none">
-        {scale && (
-          <g transform={`translate(${scale.x}, ${scale.y})`} fill="#334155">
-            <path d={`M0 -5 V0 H${50 / scale.metersPerUnit} V-5`} stroke="#334155" fill="none" strokeWidth={1.5} />
-            <text x={25 / scale.metersPerUnit} y={-6} textAnchor="middle" fontSize={11} fontWeight={600}>≈ 50 m</text>
-          </g>
-        )}
         {layers?.roads?.map((road) =>
           road.label && road.labelAt ? (
             <text
