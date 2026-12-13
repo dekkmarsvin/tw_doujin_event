@@ -47,7 +47,8 @@
 .north div::before,.north div::after { content:""; position:absolute; left:50%; margin-left:-5px; border:5px solid transparent; }
 .north div::before { top:-5px; border-bottom:10px solid #c12349; }
 .north div::after { bottom:-5px; border-top:10px solid #89939a; }
-.entryRing { position:absolute; left:0; top:0; translate:-50% -50%; transform:translate(-100px,-100px); z-index:2; pointer-events:none; border:3px solid #005fc7; outline:2px solid white; border-radius:50%; width:20px; height:20px; box-shadow:0 0 0 6px #207efd4d; }
+/* Keep centering independent of the transform owned by the flight animation. */
+.entryRing { position:absolute; left:0; top:0; margin:-10px; transform:translate(-100px,-100px); z-index:2; pointer-events:none; border:3px solid #005fc7; outline:2px solid white; border-radius:50%; width:20px; height:20px; box-shadow:0 0 0 6px #207efd4d; }
 .venueOverviewLayer { position:absolute; z-index:1; overflow:hidden; border:1px solid #d4d8dd; border-radius:12px; background:#eff1f3; box-shadow:0 8px 26px #202a351c; }
 .venueOverviewLayer :global([role="button"]:hover [data-roof-lit]),
 .venueOverviewLayer :global([role="button"]:focus-visible [data-roof-lit]) { fill:#f06292; }

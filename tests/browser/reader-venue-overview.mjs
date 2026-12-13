@@ -292,6 +292,10 @@ try {
     const fixture = async file => JSON.parse((await readFile(new URL(`../../fixtures/events/sample-multi/${file}.json`, import.meta.url), "utf8"))
       .replaceAll("sample-campus", "venue-ac2dcb26-164f-4e43-bd42-918dabb59511").replaceAll("building-b", "p2"));
     const events = [{ definition: await fixture("event"), references: await fixture("reference-records") }];
+    // The default B hall has no doors. Include a public entrance in the flight captures.
+    const hallBMap = await fixture("maps/1/hall-b");
+    hallBMap.layout.accessPoints = [{ id: "gate", kind: "entrance", direction: "north", label: "一般入口", x: 120, y: 92 }];
+    await page.route("**/maps/1/hall-b.json", route => route.fulfill({ json: hallBMap }));
     await page.addInitScript(data => {
       const observer = new MutationObserver(() => {
         if (!document.head) return;
