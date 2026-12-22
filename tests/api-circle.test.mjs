@@ -50,7 +50,6 @@ test("a circle claims itself, is approved, and only its saved content reaches re
   assert.deepEqual((await search.json()).circles.map((circle) => circle.id), [NORTH]);
 
   const claimId = await claim(owner, NORTH);
-  assert.equal((await save(owner, NORTH, { saleInfo: "新刊 300 元" })).status, 403, "a pending claim cannot publish");
   assert.equal(await published(NORTH), undefined);
 
   await approve(claimId);

@@ -6,7 +6,7 @@ import type { OverridesPhase } from "../db/identity-repository";
 import { DYNAMIC_OVERLAY_CACHE_POLICY } from "../app/catalog-publication";
 import { json, readJson } from "./http";
 import {
-  catalogKeyOf, catalogKeysOf, catalogObjectPrefix, circleObjectPrefix, deleteObjectKeys, hostedCatalogImage, hostedThumbnailFields, prepareHostedCatalogImage, prepareHostedThumbnail,
+  catalogKeyOf, catalogKeysOf, catalogObjectPrefix, circleObjectPrefix, clearReplacedPictures, deleteObjectKeys, hostedCatalogImage, hostedThumbnailFields, prepareHostedCatalogImage, prepareHostedThumbnail,
 } from "../app/hosted-thumbnails";
 import type { Auth } from "./auth";
 import type { PortalDependencies } from "../app/circle-portal-handlers";
@@ -263,6 +263,7 @@ export function createCircle({ repository, lookupCircle, searchCircles, fetchEvi
       return json({ verified: false, error: "在該頁面找不到驗證碼，請確認已公開發布後再試。" }, 200);
     }
 
+    const picturesBefore = thumbnailStore ? await thumbnailStore.list(circleObjectPrefix(config.eventId, claim.circle_id)) : [];
     const verified = await repository.markClaimVerified(claim.id, "link_token", now, null);
     await repository.writeAudit({
       at: now, actorAccountId: current.accountId, actorRole: "circle",
@@ -270,6 +271,10 @@ export function createCircle({ repository, lookupCircle, searchCircles, fetchEvi
       subjectType: "claim", subjectId: claim.id,
       detail: { targetUrl: claim.target_url, evidenceBodyHash: await sha256Hex(body) },
     });
+    if (verified) {
+      await repository.rebuildOverridesDoc(config.eventId, await dataUpdatedAt(), now, await currentPhase());
+      await clearReplacedPictures(thumbnailStore, picturesBefore, await repository.getOverride(config.eventId, claim.circle_id));
+    }
     return json(verified ? { verified: true } : { verified: false, error: "此社團已有通過的認領。", code: errorCode("circle_already_claimed") }, verified ? 200 : 409);
   }
 
@@ -283,10 +288,15 @@ export function createCircle({ repository, lookupCircle, searchCircles, fetchEvi
     return body.match(new RegExp(`${eventPrefix}-[23456789BCDFGHJKLMNPQRSTVWXYZ]{10}`))?.[0] ?? null;
   }
 
+  /**
+   * Save the circle's details: published for its owner, kept with the claim for
+   * an account still waiting for approval (`pending` in the answer).
+   */
   async function putOverride(request: Request, circleId: string) {
     const current = await currentSession(request);
     if (!current) return json({ error: "尚未登入。", code: errorCode("unauthenticated") }, 401);
-    if (!await repository.ownsCircle(current.accountId, config.eventId, circleId)) {
+    const owns = await repository.ownsCircle(current.accountId, config.eventId, circleId);
+    if (!owns && !await repository.getClaimDraft(current.accountId, config.eventId, circleId)) {
       return json({ error: "你尚未通過這個社團的認領。", code: errorCode("claim_not_verified") }, 403);
     }
 
@@ -297,6 +307,7 @@ export function createCircle({ repository, lookupCircle, searchCircles, fetchEvi
     // a category catalog is per-event.
     const fieldsProblem = circleOverrideFieldsProblem(fields, eventCategories());
     if (fieldsProblem) return json({ error: fieldsProblem, code: errorCode("invalid_fields") }, 400);
+    if (!owns) return saveDraft(request, current.accountId, circleId, fields as CircleOverrideFields);
 
     // Chosen while writing, in the same submission as the content (ADR-0018).
     // Absent means "did not answer this time", which leaves any earlier choice
@@ -381,6 +392,21 @@ export function createCircle({ repository, lookupCircle, searchCircles, fetchEvi
       });
     }
     return json({ ok: true });
+  }
+
+  /** Pictures are left out: uploaded files are public at once, and nothing of a circle's may be before approval. */
+  async function saveDraft(request: Request, accountId: string, circleId: string, fields: CircleOverrideFields) {
+    if (fields.thumbnail || fields.catalogImages?.length) {
+      return json({ error: "圖片要等認領通過後才能加入。", code: errorCode("invalid_fields") }, 400);
+    }
+    if (!await repository.saveClaimDraft({ accountId, eventId: config.eventId, circleId, fieldsJson: JSON.stringify(fields) })) {
+      return json({ error: "這筆認領已經處理過了。", code: errorCode("claim_already_decided") }, 409);
+    }
+    await repository.writeAudit({
+      at: config.now(), actorAccountId: accountId, actorRole: "circle", action: "override.draft_saved",
+      subjectType: "override", subjectId: circleId, detail: { changedFields: Object.keys(fields) }, ipHash: await clientIpHash(request),
+    });
+    return json({ ok: true, pending: true });
   }
 
   async function readThumbnail(request: Request, circleId: string) {
@@ -558,7 +584,8 @@ export function createCircle({ repository, lookupCircle, searchCircles, fetchEvi
   async function previewOverride(request: Request, circleId: string) {
     const current = await currentSession(request);
     if (!current) return json({ error: "尚未登入。", code: errorCode("unauthenticated") }, 401);
-    if (!await repository.ownsCircle(current.accountId, config.eventId, circleId)) {
+    if (!await repository.ownsCircle(current.accountId, config.eventId, circleId)
+      && !await repository.getClaimDraft(current.accountId, config.eventId, circleId)) {
       return json({ error: "你尚未通過這個社團的認領。", code: errorCode("claim_not_verified") }, 403);
     }
 
@@ -580,7 +607,13 @@ export function createCircle({ repository, lookupCircle, searchCircles, fetchEvi
     const current = await currentSession(request);
     if (!current) return json({ error: "尚未登入。", code: errorCode("unauthenticated") }, 401);
     if (!await repository.ownsCircle(current.accountId, config.eventId, circleId)) {
-      return json({ error: "你尚未通過這個社團的認領。", code: errorCode("claim_not_verified") }, 403);
+      // A pending claimant reads its own draft only; the stored row may be a previous owner's.
+      const draft = await repository.getClaimDraft(current.accountId, config.eventId, circleId);
+      if (!draft) return json({ error: "你尚未通過這個社團的認領。", code: errorCode("claim_not_verified") }, 403);
+      return json({
+        fields: JSON.parse(draft.draft_fields_json ?? "{}") as unknown,
+        status: draft.draft_fields_json ? "draft" : "none", updatedAt: null, postEventHidden: false, retention: null, retentionExpiresAt: null,
+      });
     }
     const row = await repository.getOverride(config.eventId, circleId);
     return json({

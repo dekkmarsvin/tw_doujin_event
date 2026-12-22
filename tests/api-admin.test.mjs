@@ -70,7 +70,8 @@ test("a rejected claim grants nothing", async () => {
   const refreshed = await (await api.call("GET", "/api/claims", { cookie: member })).json();
   assert.deepEqual(refreshed.claims.filter(entry => entry.circleId === SOUTH).map(entry => entry.id), [resubmitted.id]);
   assert.equal(resubmitted.status, "pending");
-  assert.equal((await save(member, SOUTH, "仍在審核")).status, 403);
+  assert.equal((await save(member, SOUTH, "仍在審核")).status, 200);
+  assert.equal(await published(SOUTH), undefined, "what a pending claimant writes stays private");
 });
 
 test("a takedown removes a circle's content from readers at once", async () => {

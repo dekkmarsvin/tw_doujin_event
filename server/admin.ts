@@ -11,7 +11,7 @@ import { emailAuditSubjectId } from "./auth";
 import { json, readJson } from "./http";
 import { hasCatalogImages, SEARCH_LIMIT } from "./circle";
 import { createEventScope } from "./event-scope";
-import { circleObjectPrefix, deleteObjectKeys } from "../app/hosted-thumbnails";
+import { circleObjectPrefix, clearReplacedPictures, deleteObjectKeys } from "../app/hosted-thumbnails";
 import type { Auth } from "./auth";
 import type { PortalDependencies } from "../app/circle-portal-handlers";
 
@@ -174,15 +174,17 @@ export function createAdmin({ repository, lookupCircle, searchCircles, projectCi
     // what revoke is for.
     // Revoke withdraws an approved owner and nothing else: a claim withdrawn or
     // rejected since the reviewer looked keeps that result.
+    const picturesBefore = decision === "approve" && thumbnailStore ? await thumbnailStore.list(circleObjectPrefix(eventId, claim.circle_id)) : [];
     const ok = decision === "approve"
       ? await repository.markClaimVerified(claimId, method, now, session.email, authority)
       : await repository.setClaimStatus(claimId, decision === "reject" ? "rejected" : "revoked", now, session.email,
         decision === "reject" ? "pending" : "verified", authority);
 
-    // Revoking ownership withdraws that circle's content in the same step. The
-    // phase has to be the current one: rebuilding as "during" after the event
-    // would republish every circle that had opted out of the post-event window.
-    if (ok && (decision === "revoke" || (decision === "reject" && !authority))) {
+    // Approving publishes what the circle wrote while it waited; revoking
+    // ownership withdraws its content in the same step. The phase has to be the
+    // current one: rebuilding as "during" after the event would republish every
+    // circle that had opted out of the post-event window.
+    if (ok && (decision !== "reject" || !authority)) {
       await repository.rebuildOverridesDoc(eventId, published.dataUpdatedAt, now, now > Date.parse(published.eventEndsAt) ? "after" : "during");
     }
     await repository.writeAudit({
@@ -192,6 +194,9 @@ export function createAdmin({ repository, lookupCircle, searchCircles, projectCi
         ...(authority ? { candidateId: authority.candidateId } : {}) },
       ipHash: await clientIpHash(request),
     });
+    if (ok && decision === "approve") {
+      await clearReplacedPictures(thumbnailStore, picturesBefore, await repository.getOverride(eventId, claim.circle_id));
+    }
     if (ok) return json({ ok: true });
     return json({ error: decision === "revoke" ? "這筆認領已不是通過狀態。"
       : claim.status !== "pending" ? "這筆認領已不在待審中。" : "此社團已有通過的認領。" }, 409);

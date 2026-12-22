@@ -66,8 +66,9 @@
 | POST | `/api/claims` | 登入 | `createClaim` | 保留。每日次數上限 |
 | DELETE | `/api/claims/:claimId` | 登入（本人） | `withdrawClaim` | 保留 |
 | POST | `/api/claims/:claimId/challenge` | 登入（本人） | `runChallenge` | 保留 |
-| GET／PUT／DELETE | `/api/circle/:circleId/overrides` | 社團擁有者 | `readMyOverride`、`saveOverride`、`deleteMyOverride` | 保留 |
-| POST | `/api/circle/:circleId/preview` | 社團擁有者 | `previewOverride` | 保留。不寫入 |
+| GET／PUT | `/api/circle/:circleId/overrides` | 社團擁有者，或待審認領的本人 | `readMyOverride`、`saveOverride` | 保留。待審時只讀寫自己的草稿，不公開、不收圖片，PUT 回應帶 `pending: true` |
+| DELETE | `/api/circle/:circleId/overrides` | 社團擁有者 | `deleteMyOverride` | 保留 |
+| POST | `/api/circle/:circleId/preview` | 社團擁有者，或待審認領的本人 | `previewOverride` | 保留。不寫入 |
 | POST | `/api/circle/:circleId/visibility` | 社團擁有者 | `setPostEventVisibility` | 保留 |
 | GET | `/api/circle/:circleId/thumbnail` | 社團擁有者 | 攤位導覽（`booth-guide/portal-guide.tsx`） | 保留。讀已上傳的代表圖原檔，`private, no-store` |
 | POST | `/api/circle/:circleId/thumbnail` | 社團擁有者 | `uploadThumbnail` | 保留。multipart |

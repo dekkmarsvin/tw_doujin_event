@@ -253,7 +253,7 @@ export function previewOverride(circleId: string, fields: CircleOverrideFields) 
 /** `retention` is omitted rather than guessed when the circle has not chosen:
  * the server leaves the stored answer alone, and no answer is never a purge. */
 export function saveOverride(circleId: string, fields: CircleOverrideFields, retention: CircleRetentionChoice | null, hostedThumbnailKey?: string) {
-  return call<{ ok: true }>(`/api/circle/${encodeURIComponent(circleId)}/overrides`, {
+  return call<{ ok: true; /** Kept with the claim, not public until it is approved. */ pending?: true }>(`/api/circle/${encodeURIComponent(circleId)}/overrides`, {
     method: "PUT",
     body: JSON.stringify({ fields, ...(retention ? { retention } : {}), ...(hostedThumbnailKey ? { hostedThumbnailKey } : {}) }),
   });

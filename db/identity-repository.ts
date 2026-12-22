@@ -527,7 +527,7 @@ export function createIdentityRepository(database: D1Database, options: { bootst
            AND subject_id IN (SELECT id FROM circle_claims WHERE account_id = ?1)`).bind(input.accountId),
       database.prepare(`DELETE FROM circle_claims WHERE account_id = ?1 AND status NOT IN ('rejected', 'revoked')`).bind(input.accountId),
       database.prepare(`UPDATE circle_claims SET account_id = '[shredded]:' || id, evidence_url = NULL, evidence_note = NULL,
-         challenge_token_hash = NULL, challenge_expires_at = NULL WHERE account_id = ?1`).bind(input.accountId),
+         draft_fields_json = NULL, challenge_token_hash = NULL, challenge_expires_at = NULL WHERE account_id = ?1`).bind(input.accountId),
       database.prepare(`UPDATE circle_claims SET reviewed_by = '[shredded]' WHERE reviewed_by = ?1`).bind(input.email),
       database.prepare(`UPDATE circle_overrides SET takendown_by = '[shredded]' WHERE takendown_by = ?1`).bind(input.email),
       database.prepare(`UPDATE admins SET added_by = '[shredded]' WHERE added_by = ?1`).bind(input.email),
@@ -643,14 +643,18 @@ export function createIdentityRepository(database: D1Database, options: { bootst
     evidenceUrl: string | null; evidenceNote: string | null; now: number;
   }) {
     await ensureTables();
-    // Reuse a withdrawn row. A rejected submission stays in the review history.
+    // Reuse a withdrawn row, draft included. A rejected submission stays in the
+    // review history, but its draft moves to the new row: a copy left there
+    // would outlive the content the circle later deletes.
     const notificationSubmissionId = crypto.randomUUID();
     const results = await database.batch([database.prepare(
       `INSERT INTO circle_claims (
          id, account_id, event_id, circle_id, circle_name_key, circle_name_at_claim, source_row_at_claim,
          status, method, target_url, challenge_token_hash, challenge_expires_at,
-         evidence_url, evidence_note, created_at, verified_at, notification_submission_id
-       ) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17
+         evidence_url, evidence_note, created_at, verified_at, notification_submission_id, draft_fields_json
+       ) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, (
+           SELECT draft_fields_json FROM circle_claims WHERE account_id = ?2 AND event_id = ?3 AND circle_id = ?4 AND status = 'rejected'
+           ORDER BY created_at DESC, rowid DESC LIMIT 1)
          FROM accounts WHERE id = ?2 AND disabled_at IS NULL AND deletion_started_at IS NULL
        ON CONFLICT(event_id, circle_id, account_id) WHERE status <> 'rejected' DO UPDATE SET
          circle_name_key = excluded.circle_name_key,
@@ -673,7 +677,11 @@ export function createIdentityRepository(database: D1Database, options: { bootst
       notificationSubmissionId,
     ), enqueueReviewNotification(database, "claim", notificationSubmissionId, input.now),
       ...notify({ kind: "claim.approved", occurrence: `${notificationSubmissionId}:approved`, now: input.now },
-        `${claimNotificationSource} WHERE c.notification_submission_id = ?1 AND c.status = 'verified'`, [notificationSubmissionId])]);
+        `${claimNotificationSource} WHERE c.notification_submission_id = ?1 AND c.status = 'verified'`, [notificationSubmissionId]),
+      database.prepare(`UPDATE circle_claims SET draft_fields_json = NULL
+        WHERE account_id = ?1 AND event_id = ?2 AND circle_id = ?3 AND status = 'rejected'
+          AND EXISTS (SELECT 1 FROM circle_claims c WHERE c.notification_submission_id = ?4)`)
+        .bind(input.accountId, input.eventId, input.circleId, notificationSubmissionId)]);
     // The id of the claim now in force, which is the reused row's own id after a
     // resubmission: the audit trail already points at it, and moving it would
     // orphan those entries. Null when nothing was written.
@@ -878,7 +886,36 @@ export function createIdentityRepository(database: D1Database, options: { bootst
     return !!row;
   }
 
-  /** Verification races the partial unique index; a loser is reported, not crashed. */
+  /** The details written for this account's pending claim; null when it has no such claim. */
+  async function getClaimDraft(accountId: string, eventId: string, circleId: string) {
+    await ensureTables();
+    return database.prepare(
+      `SELECT c.draft_fields_json FROM circle_claims c JOIN accounts a ON a.id = c.account_id
+       WHERE c.account_id = ?1 AND c.event_id = ?2 AND c.circle_id = ?3 AND c.status = 'pending'
+         AND a.disabled_at IS NULL AND a.deletion_started_at IS NULL`,
+    ).bind(accountId, eventId, circleId).first<{ draft_fields_json: string | null }>();
+  }
+
+  /** Kept on the claim, never in `circle_overrides`: several accounts can wait
+   * for the same circle, and that row may still hold a previous owner's content. */
+  async function saveClaimDraft(input: { accountId: string; eventId: string; circleId: string; fieldsJson: string }) {
+    await ensureTables();
+    const result = await database.prepare(
+      `UPDATE circle_claims SET draft_fields_json = ?4
+       WHERE account_id = ?1 AND event_id = ?2 AND circle_id = ?3 AND status = 'pending' AND EXISTS (
+         SELECT 1 FROM accounts a WHERE a.id = circle_claims.account_id
+           AND a.disabled_at IS NULL AND a.deletion_started_at IS NULL
+       )`,
+    ).bind(input.accountId, input.eventId, input.circleId, input.fieldsJson).run();
+    return result.meta.changes === 1;
+  }
+
+  /**
+   * Verification races the partial unique index; a loser is reported, not crashed.
+   *
+   * The claim's draft becomes the circle's content in the same batch, replacing
+   * whatever a previous owner left. The caller rebuilds the public document.
+   */
   async function markClaimVerified(id: string, method: ClaimMethod, now: number, reviewedBy: string | null, authority?: OrganizerClaimAuthority) {
     await ensureTables();
     try {
@@ -891,6 +928,21 @@ export function createIdentityRepository(database: D1Database, options: { bootst
       ).bind(method, now, reviewedBy, id, ...(authority ? [authority.candidateId, authority.accountId] : [])),
         ...notify({ kind: "claim.approved", occurrence: crypto.randomUUID(), now },
           `${claimNotificationSource} WHERE c.id = ?1 AND changes() = 1`, [id]),
+        database.prepare(
+          `INSERT INTO circle_overrides (id, event_id, circle_id, fields_json, updated_by, created_at, updated_at)
+           SELECT ?1, event_id, circle_id, draft_fields_json, account_id, ?2, ?2 FROM circle_claims
+           WHERE id = ?3 AND status = 'verified' AND draft_fields_json IS NOT NULL
+           ON CONFLICT(event_id, circle_id) DO UPDATE SET
+             previous_fields_json = circle_overrides.fields_json,
+             fields_json = excluded.fields_json,
+             revision = circle_overrides.revision + 1,
+             status = 'live',
+             updated_by = excluded.updated_by,
+             updated_at = excluded.updated_at,
+             hosted_thumbnail_key = NULL,
+             takedown_reason = NULL, takendown_by = NULL, takendown_at = NULL`,
+        ).bind(crypto.randomUUID(), now, id),
+        database.prepare(`UPDATE circle_claims SET draft_fields_json = NULL WHERE id = ?1 AND status = 'verified'`).bind(id),
       ]);
       return result.meta.changes === 1;
     } catch (error) {
@@ -1137,8 +1189,19 @@ export function createIdentityRepository(database: D1Database, options: { bootst
    * re-publishes every circle that asked to be withdrawn after the event
    * (ADR-0018), so which phase this is has to be stated by whoever is writing,
    * not guessed here: a default made three separate call sites wrong at once.
+   *
+   * It is written only over the revision that was current before the rows were
+   * read. Otherwise a slower rebuild would bring back what a takedown removed
+   * meanwhile, or drop what another circle just published; it reads again instead.
    */
   async function rebuildOverridesDoc(eventId: string, generatedAt: string, now: number, phase: OverridesPhase) {
+    for (;;) {
+      const written = await writeOverridesDoc(eventId, generatedAt, now, phase, (await getOverridesDoc(eventId))?.revision ?? 0);
+      if (written) return written;
+    }
+  }
+
+  async function writeOverridesDoc(eventId: string, generatedAt: string, now: number, phase: OverridesPhase, replaces: number) {
     const rows = await listLiveOverrides(eventId, phase);
     const overrides = rows.map((row) => ({
       circleId: row.circle_id,
@@ -1154,7 +1217,7 @@ export function createIdentityRepository(database: D1Database, options: { bootst
     });
     // Read the notice at the write, never from a JS snapshot that could predate
     // a completed publication/clear. Revision and its JSON value advance together.
-    return (await database.prepare(
+    return database.prepare(
       `INSERT INTO overrides_doc (event_id, revision, json, updated_at, phase)
        VALUES (?1, 1, json_patch(?2, COALESCE((
          SELECT json_object('notice', json_patch(json_object('kind', kind, 'text', text, 'updatedAt', updated_at),
@@ -1163,8 +1226,9 @@ export function createIdentityRepository(database: D1Database, options: { bootst
        ON CONFLICT(event_id) DO UPDATE SET revision = overrides_doc.revision + 1,
          json = json_set(excluded.json, '$.revision', overrides_doc.revision + 1),
          updated_at = excluded.updated_at, phase = excluded.phase
+         WHERE overrides_doc.revision = ?5
        RETURNING revision, json, phase`,
-    ).bind(eventId, json, now, phase).first<{ revision: number; json: string; phase: OverridesPhase }>())!;
+    ).bind(eventId, json, now, phase, replaces).first<{ revision: number; json: string; phase: OverridesPhase }>();
   }
 
   async function getEventNotice(eventId: string): Promise<EventNotice | null> {
@@ -2447,7 +2511,7 @@ export function createIdentityRepository(database: D1Database, options: { bootst
     listSoleOwnerOrganizerCandidates,
     listHostedThumbnailKeysForAccount, listHostedThumbnailKeys, 
     createClaim, getClaim, withdrawClaim, listClaimsForAccount, listAccountClaimsForAdmin, searchClaimAccountsForAdmin, listClaimScopesForAccount, listRevokedUnownedScopesForAccount, listClaimsByStatus, listPendingEventClaims, listAdminReviewSummary, listPendingAdminClaims,
-    hasVerifiedClaim, verifiedClaimId, ownsCircle, markClaimVerified, setClaimStatus, recordChallengeAttempt,
+    hasVerifiedClaim, verifiedClaimId, ownsCircle, getClaimDraft, saveClaimDraft, markClaimVerified, setClaimStatus, recordChallengeAttempt,
     getOverride, listCircleClaimsForAdmin, listCircleModerationHistory,
     putOverride, deleteOverride, takedownOverride, listLiveOverrides, getPublicOverride, setPostEventHidden,
     rebuildOverridesDoc, getOverridesDoc, getEventNotice, writeEventNotice,

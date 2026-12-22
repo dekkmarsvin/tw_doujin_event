@@ -46,7 +46,7 @@ export const API_ERROR_CODES = {
   claim_challenge_expired: { status: 410, endpoints: ["/api/claims/:claimId/challenge"] },
   claim_challenge_attempts_exhausted: { status: 429, endpoints: ["/api/claims/:claimId/challenge"] },
   claim_requires_manual_review: { status: 409, endpoints: ["/api/claims/:claimId/challenge"] },
-  claim_already_decided: { status: 409, endpoints: ["/api/claims/:claimId/challenge"] },
+  claim_already_decided: { status: 409, endpoints: ["/api/claims/:claimId/challenge", "/api/circle/:circleId/overrides"] },
   invalid_fields: { status: 400, endpoints: ["/api/circle/:circleId/overrides", "/api/circle/:circleId/preview"] },
   image_required: { status: 400, endpoints: ["/api/circle/:circleId/thumbnail", "/api/circle/:circleId/catalog-image"] },
   invalid_upload: { status: 400, endpoints: ["/api/circle/:circleId/thumbnail", "/api/circle/:circleId/catalog-image"] },
