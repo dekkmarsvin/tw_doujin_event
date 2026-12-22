@@ -132,7 +132,7 @@ gh secret set PREVIEW_E2E_TOKEN
 node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))" | npx wrangler pages secret put SESSION_SECRET --project-name=tw-catalog --env production
 ```
 
-**`--env` 一定要寫。** `wrangler pages secret put --help` 不會列出這個旗標——wrangler 4.120.1 把它設為 `hideGlobalFlags`——但它存在，而且**省略時預設是 `production`**（原始碼：`env ??= "production"`）。只接受 `production` 與 `preview`。
+**`--env` 一定要寫。** `wrangler pages secret put --help` 不會列出這個旗標——wrangler 4.172.1 把它設為 `hideGlobalFlags`——但它存在，而且**省略時預設是 `production`**（原始碼：`env ??= "production"`）。只接受 `production` 與 `preview`。
 
 指令成功時會印出目標環境，這是唯一的即時確認：
 
@@ -196,7 +196,7 @@ npx wrangler pages deployment tail https://<deployment-id>.tw-catalog.pages.dev 
 
 - **只有一次部署，沒有先發到開發環境再晉升的流程。**
 - PR 的新 push 取消同 PR 的舊 run；main 上執行中的部署不會被中途取消，排隊中的 run 由最新的一個取代。
-- Node.js `24.20.0`（`.nvmrc`）、npm `11.19.0`、`npm ci`、Wrangler `4.120.1`，build output 固定為 `dist`。
+- Node.js `24.20.0`（`.nvmrc`）、npm `11.19.0`、`npm ci`、Wrangler `4.172.1`，build output 固定為 `dist`。
 - Pages 使用 repository root 的 `wrangler.jsonc`；獨立 Worker 使用各自目錄的設定。
 - Browser job 使用與 Playwright lockfile 版本相符的官方容器，內含 browser 與 Linux libraries。更新 Playwright 時同步更新 image tag。
 - **preview 環境不繼承 production 的 secrets。** preview 的 session、pepper、E2E token 與 Mailgun 金鑰都必須用 `--env preview` 設定；preview 的寄件網域是 `verify.kotoban.top`。

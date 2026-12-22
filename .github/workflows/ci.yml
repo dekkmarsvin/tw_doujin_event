@@ -130,7 +130,7 @@ jobs:
           apiToken: ${{ steps.cloudflare-auth.outputs.token }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           gitHubToken: ${{ secrets.GITHUB_TOKEN }}
-          wranglerVersion: 4.120.1
+          wranglerVersion: 4.172.1
           command: >-
             pages deploy dist
             --project-name=tw-catalog
