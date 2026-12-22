@@ -28,11 +28,11 @@ export function SignInScreen({ title, current, notice, circleId, children }: {
   children?: ReactNode;
 }) {
   const t = usePortalText();
-  const { locale } = useLocale();
+  const { addressLocale } = useLocale();
   return <div className={styles.screen}>
     <SiteTopbar className={styles.head} brand={<h1>{title}</h1>}
       event={current === "circle" && <LanguageSwitcher />}
-      navigation={<a href={localizedHref("/", locale)}>{t("返回活動列表")}</a>}
+      navigation={<a href={localizedHref("/", addressLocale)}>{t("返回活動列表")}</a>}
       account={<AccountMenu><a href="#sign-in-title">{t("登入")}</a></AccountMenu>} />
     <main className={styles.column}>
       {notice && <p role="status" className={notice.kind === "error" ? styles.error : styles.notice}>{notice.message}</p>}

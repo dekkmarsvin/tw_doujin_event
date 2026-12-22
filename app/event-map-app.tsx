@@ -119,7 +119,7 @@ export default function EventMapApp(props: { event: EventDefinition; onChooseEve
 }
 function EventMapWorkspace({ event, onChooseEvent }: { event: EventDefinition; onChooseEvent?: () => void }) {
   const eventId = event.id;
-  const { locale } = useLocale();
+  const { locale, addressLocale } = useLocale();
   const t = useMessages(EVENT_MAP_MESSAGES);
   const header = useMessages(PUBLIC_HEADER_MESSAGES);
   useDocumentLanguage();
@@ -556,8 +556,8 @@ function EventMapWorkspace({ event, onChooseEvent }: { event: EventDefinition; o
   // built from the circle's reviewed placements.
   const selectedPlacements = selected ? circleRecordsByCircleId.get(selected.circle.id) : undefined;
   useEffect(() => {
-    applyReaderMetadata(pageMetadata(event, selected?.circle, selectedPlacements?.map((record) => record.placement), locale));
-  }, [event, locale, selected?.circle, selectedPlacements]);
+    applyReaderMetadata(pageMetadata(event, selected?.circle, selectedPlacements?.map((record) => record.placement), addressLocale));
+  }, [event, addressLocale, selected?.circle, selectedPlacements]);
   // A circle on two adjacent booths resolves to its first active record. When the
   // reader already has one of them open, navigating keeps that booth rather than
   // moving the selection and the URL to the sibling.
@@ -1004,7 +1004,7 @@ function EventMapWorkspace({ event, onChooseEvent }: { event: EventDefinition; o
     selection: { day, circleId: null, boothCode: null },
   }, typeof window === "undefined" ? "https://event.invalid/" : window.location.href);
   const eventInfo = <div className={styles.eventInfo}><h1>{event.name}</h1>{desktop && <div className={styles.eventMeta}><span>{eventCalendar(event, locale).label}</span><span>{event.venue}</span></div>}</div>;
-  const eventIdentity = onChooseEvent ? <a className={styles.eventLink} href={localizedHref("/", locale)} onClick={(click) => {
+  const eventIdentity = onChooseEvent ? <a className={styles.eventLink} href={localizedHref("/", addressLocale)} onClick={(click) => {
     if (click.button !== 0 || click.metaKey || click.ctrlKey || click.shiftKey || click.altKey) return;
     click.preventDefault();
     onChooseEvent();

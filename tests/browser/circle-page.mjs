@@ -150,6 +150,18 @@ try {
     assert.deepEqual([map.searchParams.get("lang"), map.searchParams.get("event"), map.searchParams.get("selectedCircle")], [locale, "sample", TWO_DAYS]);
     await visit.close();
   }
+  // An English browser reads the static pages in English, but the head and the
+  // links search engines index stay the canonical Chinese ones.
+  for (const [url, english] of [[new URL("/events/sample/", base).href, "Sign in"], [pageOf(TWO_DAYS), "Share"]]) {
+    const served = await (await fetch(url)).text();
+    const visit = await journey.page({ url, locale: "en-US" });
+    await visit.getByText(english, { exact: true }).first().waitFor();
+    assert.equal(await visit.evaluate(() => document.documentElement.lang), "en");
+    assert.ok(served.includes(`<title>${await visit.title()}</title>`), `${url} keeps the title it was served with`);
+    assert.ok(served.includes(`content="${await visit.locator('meta[name="description"]').getAttribute("content")}"`), `${url} keeps its description`);
+    assert.deepEqual(await visit.locator('a[href*="lang="]').evaluateAll((links) => links.map((link) => link.getAttribute("href"))), [], `${url} links to canonical addresses`);
+    await visit.close();
+  }
   const intro = await journey.page({ url: new URL("/portal/?lang=en", base).toString() });
   await intro.getByRole("combobox", { name: "Language", exact: true }).waitFor();
   await intro.locator("a[href='#circle']").click();

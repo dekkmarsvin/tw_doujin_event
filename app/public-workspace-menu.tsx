@@ -14,14 +14,14 @@ const MESSAGES = defineMessages({
 
 export function PublicWorkspaceMenu({ session, circleHref, fixedLocale }: { session: PortalSession; circleHref: string; fixedLocale?: Locale }) {
   const menuId = useId();
-  const { locale: currentLocale } = useLocale();
+  const { locale: currentLocale, addressLocale } = useLocale();
   const locale = fixedLocale ?? currentLocale;
   const t = (key: keyof typeof MESSAGES["zh-Hant"]) => translate(MESSAGES, locale, key);
   return <>
     <button type="button" className={styles.avatar} popoverTarget={menuId} aria-label={t("account")}>{session.email.slice(0, 1).toUpperCase()}</button>
     <nav id={menuId} popover="auto" aria-label={t("account")} className={styles.workspaces}>
       {workspaceSections(session).filter(section => section.visible).map(section =>
-        <a key={section.id} href={localizedHref(section.id === "circle" ? circleHref : "/" + section.id, locale)}>{t(section.id)}</a>)}
+        <a key={section.id} href={localizedHref(section.id === "circle" ? circleHref : "/" + section.id, fixedLocale ?? addressLocale)}>{t(section.id)}</a>)}
     </nav>
   </>;
 }

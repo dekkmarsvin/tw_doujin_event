@@ -85,13 +85,13 @@ export default function EventChooser({ events, unresolved, onSelect }: {
     document.addEventListener("visibilitychange", refresh);
     return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", refresh); };
   }, []);
-  const { locale } = useLocale();
+  const { locale, addressLocale } = useLocale();
   const t = useMessages(MESSAGES);
   useDocumentLanguage();
   const groups = groupCalendarEvents(events, today, locale);
   const weekday = new Intl.DateTimeFormat(locale, { timeZone: "UTC", weekday: "short" });
   return <div className={styles.shell}>
-    <PublicHeader loginHref={localizedHref(publicLoginHref(), locale)} />
+    <PublicHeader loginHref={localizedHref(publicLoginHref(), addressLocale)} />
     <div className={styles.layout}>
     <main className={styles.main}>
       <h1>{t("title")}</h1>
@@ -125,19 +125,19 @@ export default function EventChooser({ events, unresolved, onSelect }: {
             <p>{label} · {event.venue}</p>
           </div>
           <div className={styles.entries}>
-            <a className={styles.map} href={localizedHref(`?event=${encodeURIComponent(event.id)}`, locale)} aria-label={t("openMapFor", { name: event.name })} onClick={(pressed) => {
+            <a className={styles.map} href={localizedHref(`?event=${encodeURIComponent(event.id)}`, addressLocale)} aria-label={t("openMapFor", { name: event.name })} onClick={(pressed) => {
               // A modified or middle click is the browser's, not ours: it opens
               // the event in a new tab, which a button could never do.
               if (!ordinaryLinkClick(pressed)) return;
               pressed.preventDefault();
               onSelect(event);
             }}>{t("openMap")}<UiIcon name="chevron-right" /></a>
-            <a className={styles.browse} href={localizedHref(`?event=${encodeURIComponent(event.id)}&view=browse`, locale)} aria-label={t("browseFor", { name: event.name })} onClick={(pressed) => {
+            <a className={styles.browse} href={localizedHref(`?event=${encodeURIComponent(event.id)}&view=browse`, addressLocale)} aria-label={t("browseFor", { name: event.name })} onClick={(pressed) => {
               if (!ordinaryLinkClick(pressed)) return;
               pressed.preventDefault();
               navigateReader(new URL(pressed.currentTarget.href));
             }}>{t("browse")}</a>
-            <a className={styles.introduction} href={localizedHref(eventPath(event.id), locale)} aria-label={t("introductionFor", { name: event.name })}>{t("introduction")}</a>
+            <a className={styles.introduction} href={localizedHref(eventPath(event.id), addressLocale)} aria-label={t("introductionFor", { name: event.name })}>{t("introduction")}</a>
           </div>
         </li>;
         })}
@@ -154,10 +154,10 @@ export default function EventChooser({ events, unresolved, onSelect }: {
 function PublicHeader({ loginHref }: { loginHref: string }) {
   const { home, mark, name } = PUBLIC_HEADER;
   const t = useMessages(PUBLIC_HEADER_MESSAGES);
-  const { locale } = useLocale();
+  const { addressLocale } = useLocale();
   const session = useReaderAccount("", true)?.session;
   return <header className="site-header">
-    <a className="site-header-brand" href={localizedHref(home, locale)}><span className="site-header-mark" aria-hidden="true">{mark}</span><span className="site-header-name"><b>{name}</b><small data-i18n="header.tagline">{t("tagline")}</small></span></a>
+    <a className="site-header-brand" href={localizedHref(home, addressLocale)}><span className="site-header-mark" aria-hidden="true">{mark}</span><span className="site-header-name"><b>{name}</b><small data-i18n="header.tagline">{t("tagline")}</small></span></a>
     <div className={`site-header-actions ${styles.headerActions}`}>
       <LanguageSwitcher />
       {session ? <PublicWorkspaceMenu session={session} circleHref={loginHref} /> : <a className="site-header-login" href={loginHref} data-i18n="header.login">{t("login")}</a>}

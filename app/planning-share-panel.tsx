@@ -239,7 +239,7 @@ export function SharedItineraryDialog({ eventId, update, blocked }: {
   blocked: boolean;
 }) {
   const t = useMessages(MESSAGES);
-  const { locale } = useLocale();
+  const { locale, addressLocale } = useLocale();
   const [shareId, setShareId] = useState(() => (shareDismissed ? null : initialShareId));
   const [opened, setOpened] = useState<Opened>({ kind: "loading" });
   useEffect(() => {
@@ -261,8 +261,8 @@ export function SharedItineraryDialog({ eventId, update, blocked }: {
   const expiredEvent = opened.kind === "expired" && opened.eventId ? eventOf(opened.eventId) : undefined;
   return <Dialog title={t("sharedDialog")} labelId="shared-itinerary-title" onClose={close}>
     {opened.kind === "loading" && <p className={styles.notice} role="status">{t("loading")}</p>}
-    {opened.kind === "missing" && <div className={styles.section}><p>{t("missing")}</p><a className={styles.linkButton} href={localizedHref("/", locale)}>{t("browseEvents")}</a></div>}
-    {opened.kind === "expired" && <div className={styles.section}><p>{t("expired")}</p>{expiredEvent && <a className={styles.linkButton} href={localizedHref(`/?event=${encodeURIComponent(expiredEvent.id)}`, locale)}>{t("viewEvent", { name: expiredEvent.name })}</a>}</div>}
+    {opened.kind === "missing" && <div className={styles.section}><p>{t("missing")}</p><a className={styles.linkButton} href={localizedHref("/", addressLocale)}>{t("browseEvents")}</a></div>}
+    {opened.kind === "expired" && <div className={styles.section}><p>{t("expired")}</p>{expiredEvent && <a className={styles.linkButton} href={localizedHref(`/?event=${encodeURIComponent(expiredEvent.id)}`, addressLocale)}>{t("viewEvent", { name: expiredEvent.name })}</a>}</div>}
     {opened.kind === "error" && <p className={styles.errorText} role="alert">{shareFailureMessage(opened.failure, locale)}</p>}
     {opened.kind === "ok" && <SharedItineraryBody snapshot={opened.snapshot} shareId={shareId} eventId={eventId} update={update} blocked={blocked} onAdded={close} />}
   </Dialog>;
@@ -275,14 +275,14 @@ function SharedItineraryBody({ snapshot, shareId, eventId, update, blocked, onAd
   onAdded: () => void;
 }) {
   const t = useMessages(MESSAGES);
-  const { locale } = useLocale();
+  const { locale, addressLocale } = useLocale();
   // Re-render when the event's catalog arrives, so items are not judged against an empty one.
   useCircleCatalog(snapshot.eventId);
   const event = eventOf(snapshot.eventId);
   const resolved = resolveSharedList(snapshot);
   if (!event) return <p className={styles.errorText} role="alert">{t("eventNotPublic")}</p>;
   if (snapshot.eventId !== eventId) return <div className={styles.section}><p>{t("otherEvent", { name: event.name })}</p>
-    <a className={styles.linkButton} href={localizedHref(`/?event=${encodeURIComponent(snapshot.eventId)}&share=${encodeURIComponent(shareId)}`, locale)}>{t("openOtherEvent", { name: event.name })}</a></div>;
+    <a className={styles.linkButton} href={localizedHref(`/?event=${encodeURIComponent(snapshot.eventId)}&share=${encodeURIComponent(shareId)}`, addressLocale)}>{t("openOtherEvent", { name: event.name })}</a></div>;
   const available = resolved.items.filter((item) => item.state === "available").map(({ circleId, day }) => ({ circleId, day }));
   return <>
     <p className={styles.notice}>{t("previewNote")}</p>

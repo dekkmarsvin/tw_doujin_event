@@ -23,6 +23,7 @@ import { SiteTopbar } from "./site-topbar";
 import ReaderAccountMenu from "./reader-account";
 import { localizedHref } from "./i18n/locale";
 import { useDocumentLanguage, useLocale, useMessages } from "./i18n/locale-context";
+import { translate } from "./i18n/messages";
 import { CATALOG_BROWSE_MESSAGES } from "./catalog-browse-app.messages";
 import { UiIcon } from "./ui-icons";
 import { sharePublicContent } from "./public-share";
@@ -35,7 +36,7 @@ export default function CatalogBrowseApp({ event, onChooseEvent }: { event: Even
   const account = useReaderAccount(event.id);
   const planning = useReaderPlanning();
   const { textScale, changeTextScale, fontScale } = useReaderTextScale();
-  const { locale } = useLocale();
+  const { locale, addressLocale } = useLocale();
   const t = useMessages(CATALOG_BROWSE_MESSAGES);
   useDocumentLanguage();
   const [state, setState] = useState(() => parseCatalogBrowseUrl(event, new URL(window.location.href)));
@@ -49,7 +50,7 @@ export default function CatalogBrowseApp({ event, onChooseEvent }: { event: Even
   const [moreTopics, setMoreTopics] = useState(false);
   const [notice, setNotice] = useState("");
   const [manualShare, setManualShare] = useState("");
-  const url = catalogBrowseUrl(event, state, window.location.origin, locale);
+  const url = catalogBrowseUrl(event, state, window.location.origin, addressLocale);
   const key = url.toString();
   const ready = publication.status === "ready" && publication.overlayStatus === "applied";
   const projection = useMemo(() => projectCatalogBrowse(event, publication.catalog.records, state, locale), [event, publication.catalog, state, locale]);
@@ -58,9 +59,10 @@ export default function CatalogBrowseApp({ event, onChooseEvent }: { event: Even
   }, [key, shown, textShown]);
 
   useEffect(() => {
-    const metadata = pageMetadata(event, undefined, [], locale);
-    applyReaderMetadata({ ...metadata, title: t("metaTitle", { name: event.name }), description: t("metaDescription", { name: event.name }) });
-  }, [event, locale, t]);
+    const metadata = pageMetadata(event, undefined, [], addressLocale);
+    const words = (key: "metaTitle" | "metaDescription") => translate(CATALOG_BROWSE_MESSAGES, addressLocale, key, { name: event.name });
+    applyReaderMetadata({ ...metadata, title: words("metaTitle"), description: words("metaDescription") });
+  }, [event, addressLocale]);
   useEffect(() => {
     const previous = window.history.scrollRestoration;
     window.history.scrollRestoration = "manual";
@@ -133,7 +135,7 @@ export default function CatalogBrowseApp({ event, onChooseEvent }: { event: Even
   }, [savePosition]);
   const change = (next: CatalogBrowseState, replace = false) => {
     savePosition();
-    const nextUrl = catalogBrowseUrl(event, next, window.location.origin, locale);
+    const nextUrl = catalogBrowseUrl(event, next, window.location.origin, addressLocale);
     window.history[replace ? "replaceState" : "pushState"]({ ...window.history.state, catalogBrowse: undefined }, "", nextUrl);
     restoring.current = true;
     setState(next); setShown(BROWSE_BATCH_SIZE); setTextShown(BROWSE_BATCH_SIZE);
@@ -160,9 +162,11 @@ export default function CatalogBrowseApp({ event, onChooseEvent }: { event: Even
   const share = async () => {
     const condition = [state.query.trim(), ...projection.filters.map((filter) => filter.label)].filter(Boolean).join(t("listSeparator"));
     const text = condition ? t("shareTextFiltered", { name: event.name, condition }) : t("shareText", { name: event.name });
-    const result = await sharePublicContent({ title: t("shareTitle", { name: event.name }), text, url: key });
+    // What is shared reads in the sharer's language, chosen or not.
+    const shared = catalogBrowseUrl(event, state, window.location.origin, locale).toString();
+    const result = await sharePublicContent({ title: t("shareTitle", { name: event.name }), text, url: shared });
     setNotice(result === "copied" ? t("copied") : "");
-    setManualShare(result === "manual" ? `${text}\n${key}` : "");
+    setManualShare(result === "manual" ? `${text}\n${shared}` : "");
   };
   const favoriteIds = new Set(planning.document.favorites.filter((item) => item.eventId === event.id).map((item) => item.circleId));
   const toggle = (card: CatalogBrowseCard) => {
@@ -180,7 +184,7 @@ export default function CatalogBrowseApp({ event, onChooseEvent }: { event: Even
   return <div className={styles.page} style={{ "--ui-font-scale": fontScale } as CSSProperties}>
     <SiteTopbar className={styles.header} innerClassName={styles.identity}
       brand={<div className={`brand ${styles.brand}`}><span aria-hidden="true">場</span>場刊 Map</div>}
-      event={onChooseEvent ? <a className={styles.event} href={localizedHref("/", locale)} onClick={(pressed) => { if (!ordinaryLinkClick(pressed)) return; pressed.preventDefault(); savePosition(); onChooseEvent(); }}><span>{event.name}<small>{eventCalendar(event, locale).label}</small></span><span className={styles.eventSwitch}>{t("switchEvent")}<UiIcon name="chevron-right" /></span></a> : <div className={styles.event}><span>{event.name}<small>{eventCalendar(event, locale).label}</small></span></div>}
+      event={onChooseEvent ? <a className={styles.event} href={localizedHref("/", addressLocale)} onClick={(pressed) => { if (!ordinaryLinkClick(pressed)) return; pressed.preventDefault(); savePosition(); onChooseEvent(); }}><span>{event.name}<small>{eventCalendar(event, locale).label}</small></span><span className={styles.eventSwitch}>{t("switchEvent")}<UiIcon name="chevron-right" /></span></a> : <div className={styles.event}><span>{event.name}<small>{eventCalendar(event, locale).label}</small></span></div>}
       search={<div className={styles.search}><UiIcon name="search" /><input aria-label={t("search")} placeholder={t("search")} value={state.query} onChange={(e) => change({ ...state, query: e.target.value }, true)} /></div>}
       navigation={<ReaderViewTabs className={styles.viewSwitch} event={event} view="browse" url={url} beforeNavigate={savePosition} />}
       account={<ReaderAccountMenu key={event.id} account={account} className={styles.readerMenu} event={event} day={state.day} textScale={textScale} onTextScale={changeTextScale} onCheckOffline={setOfflineDay} />} />
@@ -216,10 +220,10 @@ export default function CatalogBrowseApp({ event, onChooseEvent }: { event: Even
       {notice && <p role="status">{notice}</p>}
       {manualShare && <label className={styles.manualShare}>{t("copyManually")}<textarea readOnly value={manualShare} onFocus={(e) => e.target.select()} /><small>{t("liveResults")}</small></label>}
       {!ready && !failed && <div className={styles.grid} aria-label={t("loadingCatalogs")} aria-busy="true">{[0, 1, 2].map((n) => <div key={n} className={styles.skeleton} />)}</div>}
-      {failed && <section className={styles.empty} role="status"><h2>{publication.status === "error" ? t("eventDataFailed") : t("circleDataFailed")}</h2><button onClick={() => void publication.retry()}>{t("retry")}</button><a href={localizedHref(readerLink(event), locale)}>{t("backToMap")}</a></section>}
+      {failed && <section className={styles.empty} role="status"><h2>{publication.status === "error" ? t("eventDataFailed") : t("circleDataFailed")}</h2><button onClick={() => void publication.retry()}>{t("retry")}</button><a href={localizedHref(readerLink(event), addressLocale)}>{t("backToMap")}</a></section>}
       {ready && <>
         {projection.circleCount === 0 ? <section className={styles.empty}><h2>{t("noMatch")}</h2><p>{t("noMatchHint")}</p></section> : <>
-          {projection.withCatalog.length === 0 && <section className={styles.empty}><h2>{hasFilters ? t("noCatalogFiltered") : allScope ? t("noCatalogEvent") : t("noCatalogScope")}</h2><a href={localizedHref(readerLink(event), locale)}>{t("backToMap")}</a></section>}
+          {projection.withCatalog.length === 0 && <section className={styles.empty}><h2>{hasFilters ? t("noCatalogFiltered") : allScope ? t("noCatalogEvent") : t("noCatalogScope")}</h2><a href={localizedHref(readerLink(event), addressLocale)}>{t("backToMap")}</a></section>}
           <div className={styles.grid}>{cards(projection.withCatalog, shown)}</div>
           {shown < projection.withCatalog.length && <button className={styles.more} onClick={() => setShown((n) => n + BROWSE_BATCH_SIZE)}>{t("moreCatalogs", { shown: Math.min(shown, projection.withCatalog.length), total: projection.withCatalog.length })}</button>}
           {projection.withoutCatalog.length > 0 && <section id="without-catalog" className={styles.without}><h2>{t(projection.withCatalog.length ? "withoutCatalogMore" : "withoutCatalog", { count: projection.withoutCatalog.length })}</h2>
@@ -241,11 +245,11 @@ function BrowseCard({ event, card, favorite, writable, onFavorite, beforeNavigat
   event: EventDefinition; card: CatalogBrowseCard; favorite: boolean; writable: boolean; onFavorite: () => void; beforeNavigate: () => void;
 }) {
   const [failedImage, setFailedImage] = useState<string | null>(null);
-  const { locale } = useLocale();
+  const { locale, addressLocale } = useLocale();
   const t = useMessages(CATALOG_BROWSE_MESSAGES);
   const preview = card.catalog[0];
   const size = preview?.width && preview.height ? catalogPreviewSize(preview.width, preview.height) : undefined;
-  const href = localizedHref(circlePath(event.id, card.circle.id), locale);
+  const href = localizedHref(circlePath(event.id, card.circle.id), addressLocale);
   return <article className={styles.card} data-circle-id={card.circle.id}>
     {preview && <a className={styles.preview} href={href} onClick={beforeNavigate} aria-label={t("openCirclePage", { name: card.circle.name })}>
       {preview.previewUrl && failedImage !== preview.previewUrl ? <img src={preview.previewUrl} alt={t("previewAlt", { name: card.circle.name })} width={size?.width} height={size?.height} loading="lazy" decoding="async" onError={() => setFailedImage(preview.previewUrl!)} /> : <span>{t("previewFailed")}</span>}
@@ -260,7 +264,7 @@ function BrowseCard({ event, card, favorite, writable, onFavorite, beforeNavigat
         const space = venueAssignmentForArea(event, record.hall);
         const label = `${when} ${record.code}`;
         return <li key={record.recordId}>{record.placement.status === "active"
-          ? <a href={localizedHref(readerLink(event, record.placement), locale)} onClick={(pressed) => { beforeNavigate(); if (ordinaryLinkClick(pressed)) { pressed.preventDefault(); navigateReader(new URL(pressed.currentTarget.href)); } }}><b>{label}</b><small>{event.venueAssignments.length > 1 ? `${space.venueName} · ${space.venueSpaceName} · ` : ""}{t("viewOnMap")}</small></a>
+          ? <a href={localizedHref(readerLink(event, record.placement), addressLocale)} onClick={(pressed) => { beforeNavigate(); if (ordinaryLinkClick(pressed)) { pressed.preventDefault(); navigateReader(new URL(pressed.currentTarget.href)); } }}><b>{label}</b><small>{event.venueAssignments.length > 1 ? `${space.venueName} · ${space.venueSpaceName} · ` : ""}{t("viewOnMap")}</small></a>
           : <span><b>{label}</b><small>{placementStatusLabel(record.placement.status, locale)}</small></span>}</li>;
       })}</ul>
     </div>

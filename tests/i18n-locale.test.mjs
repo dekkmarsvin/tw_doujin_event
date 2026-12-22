@@ -65,6 +65,13 @@ test("browser storage failures do not block language selection or persist incomi
   assert.equal(browser.readStoredLocale({ getItem: () => "EN" }), null);
 });
 
+test("addresses carry only a language someone chose, never one guessed from the browser", () => {
+  const empty = { getItem: () => null };
+  assert.equal(browser.chosenLocale("/", empty), "zh-Hant");
+  assert.equal(browser.chosenLocale("/?lang=ja", empty), "ja");
+  assert.equal(browser.chosenLocale("/", { getItem: () => "en" }), "en");
+});
+
 test("message catalogs support fallback, interpolation and locale-aware functions", () => {
   const catalog = messages.defineMessages({ "zh-Hant": { greeting: "你好 {name} {missing}", count: "{count} 個" }, en: { count: (params, chosen) => `${params.count} ${chosen}:${params.count === 1 ? "item" : "items"}` }, ja: {} });
   assert.equal(messages.translate(catalog, "en", "greeting", { name: "A" }), "你好 A {missing}");

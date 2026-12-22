@@ -65,12 +65,14 @@ async function localizedSignIn(journey, locale) {
 export async function verifyCircleLocales(journey, admin) {
   const en = await localizedSignIn(journey, "en");
   assert.equal(await en.locator("#portal-search").inputValue(), NAME);
+  await en.locator("#portal-evidence").fill("https://example.test/southstar");
   await en.getByRole("button", { name: copy.en.claim, exact: true }).click();
   await en.getByRole("button", { name: copy.en.withdraw, exact: true }).waitFor();
   await journey.capture(en, "portal-claim-en");
 
   const ja = await localizedSignIn(journey, "ja");
   await ja.getByRole("button", { name: copy.ja.withdraw, exact: true }).click();
+  await ja.locator("#portal-evidence").fill("https://example.test/southstar");
   await ja.getByRole("button", { name: copy.ja.claim, exact: true }).click();
   await ja.getByRole("button", { name: copy.ja.withdraw, exact: true }).waitFor();
   await journey.capture(ja, "portal-claim-ja");

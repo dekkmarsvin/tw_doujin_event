@@ -40,6 +40,16 @@ export function initialLocale(href: string, storage?: Pick<Storage, "getItem"> |
   return resolveLocale({ url: localeFromUrl(href), stored: readStoredLocale(storage), browser: browserLanguages(nav) });
 }
 
+/**
+ * The language a page's title, description and same-site links are in: only one
+ * the address names or the reader picked. A language guessed from the browser
+ * translates the interface but stays out of them, because search engines render
+ * with an English browser and would index and follow the translated copy.
+ */
+export function chosenLocale(href: string, storage?: Pick<Storage, "getItem"> | null): Locale {
+  return resolveLocale({ url: localeFromUrl(href), stored: readStoredLocale(storage) });
+}
+
 export function switchLocaleUrl(href: string, locale: Locale): string {
   return localizedHref(href, locale);
 }

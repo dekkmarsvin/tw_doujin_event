@@ -25,6 +25,7 @@ import { verifyCircleLocales } from "./support/portal-circle-locales.mjs";
 
 const CIRCLE_NAME = "北風畫室";
 const CIRCLE_ID = "c-900001";
+const CIRCLE_PAGE = "https://example.test/northwind";
 const PEN_NAME = "驗收用筆名";
 // The label text also names this field's inherit/clear buttons, so the input is
 // addressed by its own id rather than by a label match that has three answers.
@@ -55,6 +56,7 @@ try {
   //    verify against, so this is the manual-review path an admin has to answer.
   await circle.getByRole("button", { name: "送出認領", exact: true }).waitFor();
   assert.equal(await circle.locator('#portal-search').inputValue(), CIRCLE_NAME, "the exact reader circle is already selected");
+  await circle.getByRole("textbox", { name: "社團公開頁面網址", exact: true }).fill(CIRCLE_PAGE);
   await circle.getByRole("button", { name: "送出認領", exact: true }).click();
   const mine = circle.locator("body");
   await circle.getByRole("button", { name: "撤回", exact: true }).waitFor();
@@ -76,6 +78,7 @@ try {
   const claimRow = panel.locator("li", { hasText: CIRCLE_ID });
   await claimRow.getByText(CIRCLE_NAME, { exact: true }).waitFor();
   assert.equal(await claimRow.count(), 1, "the circle under review identifies one pending claim");
+  assert.equal(await claimRow.locator(`a[href="${CIRCLE_PAGE}"]`).count(), 1, "the reviewer has the circle's page to check");
   const approvalResponse = admin.waitForResponse(response => {
     const url = new URL(response.url());
     return response.request().method() === "POST" && url.pathname === "/api/admin/claims" && url.searchParams.get("event") === "sample";

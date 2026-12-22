@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import test, { after } from "node:test";
 import { parse } from "parse5";
-import { closePublishedSite, readPublished } from "./support/published-site.mjs";
+import { closePublishedSite, introductionPaths, readPublished } from "./support/published-site.mjs";
 
 const read = readPublished;
 after(closePublishedSite);
@@ -12,21 +12,18 @@ const stage = JSON.parse(await built("../.event-data-stage.json"));
 const nodes = (node) => [node, ...(node.childNodes ?? []).flatMap(nodes)];
 const attr = (node, name) => node.attrs?.find((attr) => attr.name === name)?.value;
 
-test("built sitemap covers exactly the staged introductions and grouped circles", async () => {
-  const expected = ["https://map.kotoban.top/"];
-  for (const { eventId } of stage.events) {
-    expected.push(`https://map.kotoban.top/events/${eventId}/`);
-    const catalog = JSON.parse(await read(`data/events/${eventId}/circles.json`));
-    for (const circle of catalog.circles.filter((circle) => catalog.placements.some((placement) => placement.circleId === circle.id))) {
-      expected.push(`https://map.kotoban.top/events/${eventId}/circles/${circle.id}/`);
-    }
-  }
-  // The circle and organizer introduction comes after every event.
-  expected.push("https://map.kotoban.top/portal/");
+const introductionUrls = async () => ["/", ...await introductionPaths()].map((path) => `https://map.kotoban.top${path}`);
+
+// Circle pages are linked from their event; listing thousands of them kept
+// search engines from reaching the event pages.
+test("built sitemap lists the homepage, each event and the portal introduction", async () => {
   const sitemap = await read("sitemap.xml");
-  const urls =[...sitemap.matchAll(/<loc>(.*?)<\/loc>/g)].map((match) => match[1]);
-  assert.deepEqual(urls, expected);
-  for (const url of urls.slice(1)) {
+  assert.deepEqual([...sitemap.matchAll(/<loc>(.*?)<\/loc>/g)].map((match) => match[1]),
+    ["/", ...stage.events.map(({ eventId }) => `/events/${eventId}/`), "/portal/"].map((path) => `https://map.kotoban.top${path}`));
+});
+
+test("every introduction is a whole page with its own canonical address and one script", async () => {
+  for (const url of (await introductionUrls()).slice(1)) {
     const html = await read(`${new URL(url).pathname.slice(1)}index.html`);
     const elements = nodes(parse(html));
     assert.equal(elements.filter((node) => attr(node, "rel") === "canonical").length, 1);
@@ -46,8 +43,7 @@ test("built sitemap covers exactly the staged introductions and grouped circles"
 
 // #361: every introduction is its own search result.
 test("every built introduction has its own title and description", async () => {
-  const sitemap = await read("sitemap.xml");
-  const heads = await Promise.all([...sitemap.matchAll(/<loc>(.*?)<\/loc>/g)].map(async ([, url]) => {
+  const heads = await Promise.all((await introductionUrls()).map(async (url) => {
     const path = new URL(url).pathname.slice(1);
     const elements = nodes(parse(await read(`${path}index.html`)));
     const text = (node) => node.nodeName === "#text" ? node.value : (node.childNodes ?? []).map(text).join("");
@@ -59,8 +55,7 @@ test("every built introduction has its own title and description", async () => {
 
 // #363: the card the maintainer chose (audit D1), byte for byte.
 test("every built page shares the chosen 1200×630 brand card, kept out of the offline precache", async () => {
-  const sitemap = await read("sitemap.xml");
-  for (const [, url] of sitemap.matchAll(/<loc>(.*?)<\/loc>/g)) {
+  for (const url of await introductionUrls()) {
     const elements = nodes(parse(await read(`${new URL(url).pathname.slice(1)}index.html`)));
     assert.equal(attr(elements.find((node) => attr(node, "property") === "og:image"), "content"), "https://map.kotoban.top/share-card.png", url);
   }

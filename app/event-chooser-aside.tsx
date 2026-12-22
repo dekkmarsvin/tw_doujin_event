@@ -64,7 +64,7 @@ export default function EventChooserAside({ groups, today, onSelect }: {
   today: string;
   onSelect: (event: EventDefinition) => void;
 }) {
-  const { locale } = useLocale();
+  const { locale, addressLocale } = useLocale();
   const t = useMessages(MESSAGES);
   // The pre-schema favorites belong to no event here; the map migrates them.
   // Blocked storage, or none at all, leaves nothing to resume.
@@ -87,7 +87,7 @@ export default function EventChooserAside({ groups, today, onSelect }: {
       <h2 id="event-chooser-resume">{t("resume")}</h2>
       <ul className={styles.resume}>
         {resume.map(({ event, counts }) => <li key={event.id}>
-          <a href={localizedHref(`?event=${encodeURIComponent(event.id)}`, locale)} onClick={(pressed) => {
+          <a href={localizedHref(`?event=${encodeURIComponent(event.id)}`, addressLocale)} onClick={(pressed) => {
             if (!ordinaryLinkClick(pressed)) return;
             pressed.preventDefault();
             onSelect(event);

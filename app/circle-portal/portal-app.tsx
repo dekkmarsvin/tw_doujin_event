@@ -1,6 +1,6 @@
 "use client";
 
-import { localizedHref } from "../i18n/locale";
+import { localizedHref, type Locale } from "../i18n/locale";
 import { LanguageSwitcher } from "../i18n/language-switcher";
 import { useAccountPreferences } from "./use-account-preferences";
 import { usePortalText, portalNotice, noticeError, type PortalNotice } from "./portal-i18n";
@@ -217,7 +217,7 @@ function takeLoginToken() {
 
 export default function CirclePortalApp() {
   const t = usePortalText();
-  const { locale } = useLocale();
+  const { locale, addressLocale } = useLocale();
   useDocumentLanguage();
   useEffect(() => { document.title = `${t("社團資料")}｜場刊 Map`; }, [t]);
   const [session, setSession] = useState<PortalSession | null>(null);
@@ -236,6 +236,8 @@ export default function CirclePortalApp() {
     return { eventId: parameters.get("event"), circleId: parameters.get("circle") ?? "" };
   });
   const event = getPublishedEvent(eventId) ?? PUBLISHED_EVENTS[0];
+  const [today] = useState(() => taipeiDate(Date.now()));
+  const selectable = event ? selectableEvents(event.id, claimsByEvent, today, locale) : [];
   const targetCircleId = entry.eventId === event.id ? entry.circleId : "";
   /** What a late answer is compared against; `claims` lives above the keyed subtree. */
   const maintainedEventId = useRef(event.id);
@@ -345,7 +347,7 @@ export default function CirclePortalApp() {
 
   if (entry.eventId && !getPublishedEvent(entry.eventId)) return <div className={styles.page}>
     <header className={styles.masthead}><div className={styles.titleRow}><h1>{t("社團資料")}</h1></div></header>
-    <main className={styles.card}><h2>{t("找不到指定的活動")}</h2><p className={styles.backLink}><a href={localizedHref("/circle", locale)}>{t("返回社團資料")}</a></p></main>
+    <main className={styles.card}><h2>{t("找不到指定的活動")}</h2><p className={styles.backLink}><a href={localizedHref("/circle", addressLocale)}>{t("返回社團資料")}</a></p></main>
   </div>;
 
   // The public header's "登入" lands here, organizers included; the sign-in
@@ -363,6 +365,7 @@ export default function CirclePortalApp() {
     <WorkspaceHeader eventId={event.id} current="circle" session={session} event={session && (PUBLISHED_EVENTS.length > 1
           ? <EventPicker
             eventId={event.id}
+            entries={selectable}
             claimsByEvent={claimsByEvent}
             onReach={() => readClaimsFor(PUBLISHED_EVENTS.map((item) => item.id).filter((id) => !(id in claimsByEvent)))}
             onChoose={(next) => { setEventId(next); setClaims([]); setClaimsLoadedFor(""); setClaimsFailedFor(""); setStatus(IDLE); }}
@@ -370,7 +373,7 @@ export default function CirclePortalApp() {
           : <p>{event.name}・{eventCalendar(event, locale).label}</p>)}>
       <LanguageSwitcher onChange={preferences.chooseLocale} />
       {session && <><AccountNotificationSettings key={session.email} session={session} preferences={preferences} /><ContactLink url={session.contactUrl} /></>}
-      <a href={localizedHref(mapHref(event.id), locale)}>{t("返回活動地圖")}</a>
+      <a href={localizedHref(mapHref(event.id), addressLocale)}>{t("返回活動地圖")}</a>
       <button type="button" onClick={() => void signOut().then(forgetSession).catch(error => setStatus({ kind: "error", message: errorMessage(error) }))}>{t("登出")}</button>
     </WorkspaceHeader>
 
@@ -397,8 +400,8 @@ export default function CirclePortalApp() {
               <ClaimList claims={claims} session={session} onChanged={refreshClaims} />
               <div className={styles.claimColumn}>
                 {targetCircleId
-                  ? <ClaimDestination circleId={targetCircleId} claims={claims} ready={claimsLoadedFor === event.id} failed={claimsFailedFor === event.id} onChanged={refreshClaims} />
-                  : <ClaimForm firstClaim={claimsLoadedFor === event.id && claims.length === 0} onCreated={refreshClaims} />}
+                  ? <ClaimDestination circleId={targetCircleId} claims={claims} ready={claimsLoadedFor === event.id} failed={claimsFailedFor === event.id} canSwitchEvent={selectable.length > 1} onChanged={refreshClaims} />
+                  : <ClaimForm canSwitchEvent={selectable.length > 1} firstClaim={claimsLoadedFor === event.id && claims.length === 0} onCreated={refreshClaims} />}
               </div>
             </div>
             {claims.filter((claim) => claim.status === "verified").sort((a, b) => Number(b.circleId === targetCircleId) - Number(a.circleId === targetCircleId)).map((claim) => <CircleEditor key={claim.circleId} event={event} claim={claim} />)}
@@ -426,19 +429,25 @@ function claimSummaryLabel(claims: readonly ClaimSummary[] | undefined, t: Retur
  * then the ended ones from the most recent back. An event whose dates cannot
  * be read stays with the current ones rather than reading as over.
  */
-function EventPicker({ eventId, claimsByEvent, onReach, onChoose }: {
-  eventId: string; claimsByEvent: Record<string, ClaimSummary[]>;
+/**
+ * Every event that has not ended, so a circle that signed in from the wrong one
+ * can still reach its own; an ended event only while it is open or claimed in.
+ */
+function selectableEvents(eventId: string, claimsByEvent: Record<string, ClaimSummary[]>, today: string, locale: Locale) {
+  return eventsByProximity(PUBLISHED_EVENTS, today, locale).filter(({ event, group }) => group !== "past" || event.id === eventId
+    || claimsByEvent[event.id]?.some((claim) => claim.status !== "withdrawn"));
+}
+
+function EventPicker({ eventId, entries, claimsByEvent, onReach, onChoose }: {
+  eventId: string; entries: ReturnType<typeof selectableEvents>; claimsByEvent: Record<string, ClaimSummary[]>;
   /** The picker is about to be read: fill in any event whose claims are still missing. */
   onReach: () => void;
   onChoose: (eventId: string) => void;
 }) {
   const t = usePortalText();
-  const { locale } = useLocale();
-  const [today] = useState(() => taipeiDate(Date.now()));
-  const ordered = eventsByProximity(PUBLISHED_EVENTS.filter(item => item.id === eventId || claimsByEvent[item.id]?.some(claim => claim.status !== "withdrawn")), today, locale);
   const groups = [
-    { label: "即將舉辦、舉辦中", entries: ordered.filter((entry) => entry.group !== "past") },
-    { label: "已結束", entries: ordered.filter((entry) => entry.group === "past") },
+    { label: "即將舉辦、舉辦中", entries: entries.filter((entry) => entry.group !== "past") },
+    { label: "已結束", entries: entries.filter((entry) => entry.group === "past") },
   ].filter((group) => group.entries.length > 0);
   return <div className={styles.eventPicker}>
     <label htmlFor="portal-event" className={styles.visuallyHidden}>{t("活動")}</label>
@@ -530,7 +539,7 @@ function ClaimList({ claims, session, onChanged }: { claims: ClaimSummary[]; ses
  * licensing review lands.
  */
 function useCircleSearch(query: string) {
-  const [matches, setMatches] = useState<CircleMatch[]>([]);
+  const [result, setResult] = useState<{ query: string; circles: CircleMatch[]; error?: PortalNotice } | null>(null);
   // Derived rather than cleared in the effect: a too-short query has no results
   // by definition, so there is nothing to synchronise and nothing to flash.
   const active = query.trim().length >= 2;
@@ -540,17 +549,17 @@ function useCircleSearch(query: string) {
     let cancelled = false;
     const timer = setTimeout(() => {
       void searchCircles(query)
-        .then((result) => { if (!cancelled) setMatches(result.circles); })
-        .catch(() => { if (!cancelled) setMatches([]); });
+        .then(({ circles }) => { if (!cancelled) setResult({ query, circles }); })
+        .catch((error: unknown) => { if (!cancelled) setResult({ query, circles: [], error: errorMessage(error) }); });
     }, 250);
     return () => { cancelled = true; clearTimeout(timer); };
   }, [active, query]);
 
-  return active ? matches : [];
+  return active ? result : null;
 }
 
-function ClaimDestination({ circleId, claims, ready, failed, onChanged }: {
-  circleId: string; claims: ClaimSummary[]; ready: boolean; failed: boolean; onChanged: () => void;
+function ClaimDestination({ circleId, claims, ready, failed, canSwitchEvent, onChanged }: {
+  circleId: string; claims: ClaimSummary[]; ready: boolean; failed: boolean; canSwitchEvent: boolean; onChanged: () => void;
 }) {
   const t = usePortalText();
   const { locale } = useLocale();
@@ -577,7 +586,7 @@ function ClaimDestination({ circleId, claims, ready, failed, onChanged }: {
   if (result.error) return <section className={styles.card}><p className={styles.error} role="status">{portalNotice(result.error, locale)}</p><button type="button" onClick={() => { setResult(null); setAttempt((value) => value + 1); }}>{t("重新讀取")}</button></section>;
   // Same words as the refusal `createClaim` would give after the form was filled in.
   if (result.circle?.claimed) return <section className={styles.card}><h2>{result.circle.name}</h2><p>{t("此社團已有通過的認領。若這是你的社團，請聯絡管理者。")}</p></section>;
-  return <>{!result.circle && <p className={styles.notice}>{t("在這個活動找不到指定社團，請重新搜尋。")}</p>}<ClaimForm key={result.circle?.id ?? "search"} initialCircle={result.circle} firstClaim={claims.length === 0} onCreated={(answer) => { setCreated(answer); onChanged(); }} /></>;
+  return <>{!result.circle && <p className={styles.notice}>{t("在這個活動找不到指定社團，請重新搜尋。")}</p>}<ClaimForm key={result.circle?.id ?? "search"} initialCircle={result.circle} canSwitchEvent={canSwitchEvent} firstClaim={claims.length === 0} onCreated={(answer) => { setCreated(answer); onChanged(); }} /></>;
 }
 
 /**
@@ -598,8 +607,10 @@ function FirstClaimSteps() {
   </ol>;
 }
 
-function ClaimForm({ onCreated, initialCircle = null, firstClaim = false }: {
+function ClaimForm({ onCreated, canSwitchEvent, initialCircle = null, firstClaim = false }: {
   onCreated: (answer: Awaited<ReturnType<typeof createClaim>>) => void;
+  /** Whether the header offers another event to look for the circle in. */
+  canSwitchEvent: boolean;
   initialCircle?: CircleMatch | null;
   /** Only once the claims have answered: a guess before then flashes the steps at a circle that has one. */
   firstClaim?: boolean;
@@ -610,65 +621,60 @@ function ClaimForm({ onCreated, initialCircle = null, firstClaim = false }: {
   const [selected, setSelected] = useState<CircleMatch | null>(initialCircle);
   const [targetUrl, setTargetUrl] = useState("");
   const [evidenceUrl, setEvidenceUrl] = useState("");
-  const [evidenceNote, setEvidenceNote] = useState("");
   const [challenge, setChallenge] = useState<string | null>(null);
   const [status, setStatus] = useState<Status>(IDLE);
 
-  const matches = useCircleSearch(selected ? "" : query);
+  const search = useCircleSearch(selected ? "" : query);
 
   return <section className={styles.card}>
     <h2>{t("認領社團")}</h2>
     {firstClaim && <FirstClaimSteps />}
-    <p>{t("搜尋你的社團，並選擇一個可用來驗證身分的連結。沒有可用連結時會改由人工確認。")}</p>
+    <p>{t("搜尋你的社團並附上社團的公開頁面，管理者確認後就能編輯。")}</p>
 
     <label htmlFor="portal-search">{t("社團名稱")}</label>
-    <input id="portal-search" value={query} onChange={(event) => { setQuery(event.target.value); setSelected(null); }} placeholder={t("輸入至少 2 個字")} />
-    {matches.length > 0 && !selected && <ul className={styles.matchList}>
-      {matches.map((match) => <li key={match.id}>
-        <button type="button" onClick={() => { setSelected(match); setQuery(match.name); }}>
-          <b>{match.name}</b><small>{t("{count} 個已登錄連結", { count: match.linkCount })}</small>
-        </button>
+    <input id="portal-search" value={query} onChange={(event) => { setQuery(event.target.value); setSelected(null); setTargetUrl(""); }} placeholder={t("輸入至少 2 個字")} />
+    {search && search.circles.length > 0 && <ul className={styles.matchList}>
+      {search.circles.map((match) => <li key={match.id}>
+        <button type="button" onClick={() => { setSelected(match); setQuery(match.name); }}><b>{match.name}</b></button>
       </li>)}
     </ul>}
+    {/* Only for the words on screen: an older answer says nothing about them. */}
+    {search?.query === query && search.circles.length === 0 && <p className={search.error ? styles.error : styles.notice} role="status">
+      {search.error ? portalNotice(search.error, locale)
+        : t(canSwitchEvent ? "在這場活動找不到「{name}」。如果是別場活動，請在上方切換。" : "在這場活動找不到「{name}」。", { name: query.trim() })}
+    </p>}
 
-    {selected && <>
-      <label htmlFor="portal-target">{t("驗證用連結（選填）")}</label>
-      <select id="portal-target" value={targetUrl} onChange={(event) => setTargetUrl(event.target.value)}>
-        <option value="">{t("不使用自動驗證，改由人工審核")}</option>
-        {selected.links.map((link) => <option key={link.url} value={link.url}>{link.provider}：{link.url}</option>)}
-      </select>
-
-      {/* Manual review is the third tier and never issues a code: the reviewer
-          reads the link and the note. Asking for a code here described the
-          second tier's flow in the third tier's field (#142). */}
-      <label htmlFor="portal-evidence">{t("佐證連結（人工審核用，選填）")}</label>
-      <input id="portal-evidence" value={evidenceUrl} onChange={(event) => setEvidenceUrl(event.target.value)} placeholder={t("https://…（可證明你是這個社團的頁面）")} />
-      <small>{t("人工審核不會發驗證碼。管理者會看這個連結與下方說明，人工核對你與社團的關係。")}</small>
-
-      <label htmlFor="portal-note">{t("補充說明（選填）")}</label>
-      <textarea id="portal-note" rows={2} value={evidenceNote} onChange={(event) => setEvidenceNote(event.target.value)} />
-
-      <button type="button" disabled={status.kind === "busy"} onClick={() => {
-        setStatus({ kind: "busy", message: "送出中…" });
-        void createClaim({
-          circleId: selected.id,
-          ...(targetUrl ? { targetUrl } : {}),
-          ...(evidenceUrl ? { evidenceUrl } : {}),
-          ...(evidenceNote ? { evidenceNote } : {}),
+    {selected && <form className={styles.claimForm} onSubmit={(event) => {
+      event.preventDefault();
+      setStatus({ kind: "busy", message: "送出中…" });
+      void createClaim({ circleId: selected.id, ...(targetUrl ? { targetUrl } : { evidenceUrl }) })
+        .then((result) => {
+          setChallenge(result.challenge);
+          setStatus({
+            kind: "ok",
+            message: result.status === "verified" ? "已自動通過驗證。"
+              : result.challenge ? "已建立認領。請把下方驗證碼公開貼在該連結頁面，再回到「我的社團」按重新驗證。"
+                : "已送出，等待管理者人工核對。",
+          });
+          onCreated(result);
         })
-          .then((result) => {
-            setChallenge(result.challenge);
-            setStatus({
-              kind: "ok",
-              message: result.status === "verified" ? "已自動通過驗證。"
-                : result.challenge ? "已建立認領。請把下方驗證碼公開貼在該連結頁面，再回到「我的社團」按重新驗證。"
-                  : "已送出，等待管理者人工核對。",
-            });
-            onCreated(result);
-          })
-          .catch((error: unknown) => setStatus({ kind: "error", message: errorMessage(error) }));
-      }}>{t("送出認領")}</button>
-    </>}
+        .catch((error: unknown) => setStatus({ kind: "error", message: errorMessage(error) }));
+    }}>
+      {selected.links.length > 0 && <>
+        <label htmlFor="portal-target">{t("驗證用連結（選填）")}</label>
+        <select id="portal-target" value={targetUrl} onChange={(event) => setTargetUrl(event.target.value)}>
+          <option value="">{t("不使用自動驗證，改由人工審核")}</option>
+          {selected.links.map((link) => <option key={link.url} value={link.url}>{link.provider}：{link.url}</option>)}
+        </select>
+      </>}
+      {/* Manual review never issues a code: the reviewer reads this page (#142). */}
+      {!targetUrl && <>
+        <label htmlFor="portal-evidence">{t("社團公開頁面網址")}</label>
+        <input id="portal-evidence" type="url" required aria-describedby="portal-evidence-hint" value={evidenceUrl} onChange={(event) => setEvidenceUrl(event.target.value)} placeholder="https://" />
+        <small id="portal-evidence-hint">{t("社團的 X、Facebook、噗浪或網站都可以。管理者會用它確認你與社團的關係。")}</small>
+      </>}
+      <button type="submit" disabled={status.kind === "busy"}>{t("送出認領")}</button>
+    </form>}
 
     {challenge && <p className={styles.challenge}><span>{t("驗證碼")}</span><code>{challenge}</code></p>}
     {status.kind !== "idle" && status.kind !== "busy" && <p className={status.kind === "error" ? styles.error : styles.notice}>{portalNotice(status.message, locale)}</p>}
@@ -750,7 +756,7 @@ function ReviewSummary({ fields }: { fields: CircleOverrideFields }) {
 
 function CircleEditor({ event, claim }: { event: EventDefinition; claim: ClaimSummary }) {
   const t = usePortalText();
-  const { locale } = useLocale();
+  const { locale, addressLocale } = useLocale();
   const [fields, setFields] = useState<CircleOverrideFields>({});
   // Keep separators and in-progress IME text intact while the author types.
   const [listInputs, setListInputs] = useState<Partial<Record<CircleOverrideFieldKey, string>>>({});
@@ -1377,7 +1383,7 @@ function CircleEditor({ event, claim }: { event: EventDefinition; claim: ClaimSu
         <div className={styles.saveBarRow}>
           <p className={formMessage?.kind === "error" ? styles.actionError : formMessage ? styles.actionOk : styles.actionState} role="status">
             {formMessage
-              ? <>{portalNotice(formMessage.message, locale)}{formMessage.message === SAVED_MESSAGE && <a className={styles.inlineButton} href={localizedHref(mapHref(event.id, firstDayRecord), locale)}>{t("返回活動地圖")}</a>}</>
+              ? <>{portalNotice(formMessage.message, locale)}{formMessage.message === SAVED_MESSAGE && <a className={styles.inlineButton} href={localizedHref(mapHref(event.id, firstDayRecord), addressLocale)}>{t("返回活動地圖")}</a>}</>
               : !hydrated ? null : draftDiffersFromSaved ? t("尚未儲存") : justReverted ? t("已還原為已儲存的版本") : null}
           </p>
           {/* Beside the step that publishes, so an edit gone wrong can be
