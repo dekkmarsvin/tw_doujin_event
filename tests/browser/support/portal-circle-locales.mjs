@@ -101,13 +101,15 @@ export async function verifyCircleLocales(journey, admin) {
       await editor.getByText(text.uploaded, { exact: true }).waitFor();
     }
     await editor.getByRole("button", { name: text.earlier, exact: true }).click();
-    await page.waitForFunction(id => JSON.parse(localStorage.getItem(`circle-portal-draft:${id}`))?.fields.catalogImages?.length === 2, ID);
-    const before = await page.evaluate(id => localStorage.getItem(`circle-portal-draft:${id}`), ID);
+    const draft = () => Object.entries(localStorage).find(([key]) => key.startsWith("circle-portal-draft:"))?.[1];
+    await page.waitForFunction(() => Object.entries(localStorage)
+      .some(([key, value]) => key.startsWith("circle-portal-draft:") && JSON.parse(value).fields.catalogImages?.length === 2));
+    const before = await page.evaluate(draft);
     await page.getByRole("banner").getByRole("button", { name: text.account, exact: true }).click();
     const other = locale === "en" ? "ja" : "en";
     await page.getByRole("banner").getByRole("combobox").filter({ has: page.locator('option[value="en"]') }).selectOption(other);
     assert.equal(await pen.inputValue(), original);
-    assert.equal(await page.evaluate(id => localStorage.getItem(`circle-portal-draft:${id}`), ID), before, "locale switching preserves draft bytes and image order");
+    assert.equal(await page.evaluate(draft), before, "locale switching preserves draft bytes and image order");
     await page.getByRole("banner").getByRole("combobox").filter({ has: page.locator('option[value="en"]') }).selectOption(locale);
     await page.getByRole("banner").getByRole("button", { name: text.account, exact: true }).click();
     await journey.capture(page, `portal-editor-${locale}`);

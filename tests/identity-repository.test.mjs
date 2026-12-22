@@ -185,6 +185,39 @@ test("a takedown removes the entry from the published document immediately", asy
   assert.equal(await repository.takedownOverride({ eventId: "ff47", circleId: "ff47-doc", reason: "again", by: "admin@example.com", now: NOW + 3_000 }), false);
 });
 
+test("a rebuild that read the rows before a takedown cannot bring the content back", async () => {
+  const now = NOW + 3_000;
+  const rebuild = (from) => from.rebuildOverridesDoc("race", "2026-08-13T00:00:00.000Z", now, "during");
+  const accountId = await repository.upsertAccount("race@example.com", now);
+  await repository.createClaim({ id: "claim-race", accountId, eventId: "race", circleId: "c-race", circleNameKey: "race", circleNameAtClaim: "Race",
+    sourceRowAtClaim: null, status: "verified", method: "admin", targetUrl: null, challengeTokenHash: null, challengeExpiresAt: null,
+    evidenceUrl: null, evidenceNote: null, now });
+  await repository.putOverride({ accountId, eventId: "race", circleId: "c-race", fieldsJson: JSON.stringify({ saleInfo: "待撤下" }), updatedBy: accountId, now });
+  assert.match((await rebuild(repository)).json, /待撤下/);
+
+  // The takedown lands between the slower rebuild's read and its write.
+  let takedown = async () => {
+    await repository.takedownOverride({ eventId: "race", circleId: "c-race", reason: "檢舉成立", by: "admin@example.com", now });
+    await rebuild(repository);
+  };
+  const slower = createIdentityRepository(new Proxy(database, { get(target, key) {
+    if (key !== "prepare") return typeof target[key] === "function" ? target[key].bind(target) : target[key];
+    return (sql) => {
+      const statement = target.prepare(sql);
+      return !sql.includes("FROM circle_overrides o") ? statement : { bind: (...values) => ({ all: async () => {
+        const rows = await statement.bind(...values).all();
+        const meanwhile = takedown;
+        takedown = undefined;
+        await meanwhile?.();
+        return rows;
+      } }) };
+    };
+  } }));
+  await rebuild(slower);
+  assert.equal(takedown, undefined, "the takedown did run in between");
+  assert.doesNotMatch((await repository.getOverridesDoc("race")).json, /待撤下/);
+});
+
 test("a later edit republishes after a takedown", async () => {
   await repository.putOverride({ eventId: "ff47", circleId: "ff47-doc", fieldsJson: JSON.stringify({ saleInfo: "重新填寫" }), updatedBy: "account-1", now: NOW + 4_000 });
   const doc = await repository.rebuildOverridesDoc("ff47", "2026-08-13T00:00:00.000Z", NOW + 4_000, "during");

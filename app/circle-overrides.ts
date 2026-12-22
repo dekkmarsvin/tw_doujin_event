@@ -299,7 +299,7 @@ export function circleOverrideFieldsProblem(
   // silently dropped, so a client sending it learns the field is not authorable.
   const known = new Set<string>(CIRCLE_OVERRIDE_FIELD_KEYS);
   const unknownKey = Object.keys(fields).find((key) => !known.has(key));
-  if (unknownKey) return `這裡不能填寫「${unknownKey}」。`;
+  if (unknownKey !== undefined) return `這裡不能填寫「${unknownKey}」。`;
 
   if ("pen" in fields && !isBoundedString(fields.pen, OVERRIDE_LIMITS.pen)) return `筆名最多 ${OVERRIDE_LIMITS.pen} 字。`;
   if ("saleInfo" in fields && !isBoundedString(fields.saleInfo, OVERRIDE_LIMITS.saleInfo)) return `販售資訊最多 ${OVERRIDE_LIMITS.saleInfo} 字。`;

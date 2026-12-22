@@ -69,7 +69,7 @@ test("the post-event question is two outcomes, and staying public is the default
   // The retention question is gone from the editor, so neither the draft nor
   // the save carries an answer to it any more.
   assert.doesNotMatch(app, /CircleRetentionChoice/);
-  assert.match(app, /writeStoredDraft\(claim\.circleId, \{ fields, listInputs, stagedThumbnailKey, savedAt:/);
+  assert.match(app, /writeStoredDraft\(claim\.id, \{ fields, listInputs, stagedThumbnailKey, savedAt:/);
 });
 
 test("the two ways back are offered only where they differ, and each one can be undone", async () => {

@@ -79,6 +79,27 @@ export function circleObjectPrefix(eventId: string, circleId: string) {
   return `events/${encodeURIComponent(eventId)}/circles/${encodeURIComponent(circleId)}/`;
 }
 
+/** The objects among `keys` that a circle's stored content does not show. They
+ * are named by their content hash, so a name the fields mention is in use
+ * whatever origin the URL was written with. */
+export function unusedObjectKeys(keys: readonly string[], stored: { hosted_thumbnail_key?: string | null; fields_json: string } | null) {
+  return keys.filter((key) => key !== stored?.hosted_thumbnail_key && !stored?.fields_json.includes(key.slice(key.lastIndexOf("/") + 1)));
+}
+
+/** After an approval: a published draft replaces what a previous owner left,
+ * pictures included. `keys` are the circle's objects listed before the approval,
+ * so nothing the new owner uploads is among them. The approval stands if this
+ * fails; the circle's next save clears them too. */
+export async function clearReplacedPictures(store: HostedThumbnailStore | undefined, keys: readonly string[],
+  stored: Parameters<typeof unusedObjectKeys>[1]) {
+  if (!store) return;
+  try {
+    await deleteObjectKeys(store, unusedObjectKeys(keys, stored));
+  } catch (error) {
+    console.error("Unused pictures were not cleared after an approval", error);
+  }
+}
+
 /**
  * Sale-sheet images sit one level down, so the single-picture rules of the
  * thumbnail — which replace whatever else is directly under the circle — can

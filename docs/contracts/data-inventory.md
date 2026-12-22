@@ -113,10 +113,11 @@
 | `account_id`、`event_id`、`circle_id` | 關聯鍵 |
 | `circle_name_key`、`circle_name_at_claim`、`source_row_at_claim` | 認領當時的稽核快照。[ADR-0010](../adr/0010-circle-identity-is-an-allocated-serial.md)／[ADR-0013](../adr/0013-drop-the-legacy-circle-id-compatibility-path.md) 後已不再是修復機制 |
 | `method`、`target_url`、`evidence_url`、`evidence_note` | **社團提供的證據**，含自由文字 |
+| `draft_fields_json` | 待審時先填的社團資料，不含圖片、不公開；通過時移入 `circle_overrides` 並清空 |
 | `challenge_token_hash`、`challenge_expires_at`、`challenge_attempts` | 驗證碼狀態，24 小時 |
 | `status`、`verified_at`、`reviewed_by`、`reviewed_at` | 審核結果；`reviewed_by` 是審核者（網站管理者或活動成員）的**明文 email**，該帳號刪除時塗銷 |
 
-**目的**：證明某帳號是某社團本人。 **保存期**：不設期限。 **到期處置**：審核中、已撤回與目前通過的認領隨帳號刪除，partial unique index 的擁有者名額同步釋放；已婉拒或已撤銷的認領保留結果與審核者，`account_id` 改為每列不同的 `[shredded]:<id>`，佐證網址、說明與驗證碼清空，審核者裁決稽核中複製的佐證網址也一併移除。已轉移給別人的社團，現任內容與其代管圖片都不會因前任刪帳號而移除。
+**目的**：證明某帳號是某社團本人。 **保存期**：不設期限。 **到期處置**：審核中、已撤回與目前通過的認領隨帳號刪除，partial unique index 的擁有者名額同步釋放；已婉拒或已撤銷的認領保留結果與審核者，`account_id` 改為每列不同的 `[shredded]:<id>`，佐證網址、說明、草稿與驗證碼清空，審核者裁決稽核中複製的佐證網址也一併移除。已轉移給別人的社團，現任內容與其代管圖片都不會因前任刪帳號而移除。
 
 ### `circle_overrides` — 社團自填的補充資料
 

@@ -49,6 +49,7 @@ type Status = { kind: "idle" | "busy" | "ok" | "error"; message: PortalNotice; a
 
 const IDLE: Status = { kind: "idle", message: "" };
 const SAVED_MESSAGE = "已儲存，公開頁面會在一分鐘內更新。";
+const DRAFT_SAVED_MESSAGE = "已儲存，認領通過後會自動公開。";
 /**
  * The map reads the same parameters it writes (`parseEventUrlState`), so a
  * record is enough to open the reader on that booth. Without one the link is
@@ -117,9 +118,11 @@ type StoredDraft = {
   savedAt: string;
 };
 
-function readStoredDraft(circleId: string): StoredDraft | null {
+/* Stored per claim, not per circle: two accounts can hold or wait for the same
+   circle on one computer, and neither may see or lose the other's unsent work. */
+function readStoredDraft(claimId: string): StoredDraft | null {
   try {
-    const raw = window.localStorage.getItem(`${DRAFT_STORAGE_PREFIX}${circleId}`);
+    const raw = window.localStorage.getItem(`${DRAFT_STORAGE_PREFIX}${claimId}`);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as StoredDraft;
     return parsed && typeof parsed === "object" && parsed.fields && typeof parsed.fields === "object" ? parsed : null;
@@ -128,17 +131,17 @@ function readStoredDraft(circleId: string): StoredDraft | null {
   }
 }
 
-function writeStoredDraft(circleId: string, draft: StoredDraft) {
+function writeStoredDraft(claimId: string, draft: StoredDraft) {
   try {
-    window.localStorage.setItem(`${DRAFT_STORAGE_PREFIX}${circleId}`, JSON.stringify(draft));
+    window.localStorage.setItem(`${DRAFT_STORAGE_PREFIX}${claimId}`, JSON.stringify(draft));
   } catch {
     // A browser that refuses storage still edits; it just cannot keep the draft.
   }
 }
 
-function forgetStoredDraft(circleId: string) {
+function forgetStoredDraft(claimId: string) {
   try {
-    window.localStorage.removeItem(`${DRAFT_STORAGE_PREFIX}${circleId}`);
+    window.localStorage.removeItem(`${DRAFT_STORAGE_PREFIX}${claimId}`);
   } catch {
     // Nothing to recover from: the draft is a convenience, not a record.
   }
@@ -404,7 +407,10 @@ export default function CirclePortalApp() {
                   : <ClaimForm canSwitchEvent={selectable.length > 1} firstClaim={claimsLoadedFor === event.id && claims.length === 0} onCreated={refreshClaims} />}
               </div>
             </div>
-            {claims.filter((claim) => claim.status === "verified").sort((a, b) => Number(b.circleId === targetCircleId) - Number(a.circleId === targetCircleId)).map((claim) => <CircleEditor key={claim.circleId} event={event} claim={claim} />)}
+            {/* Keyed on the status too: an approval turns the draft into the
+                circle's published content, which the editor then reads afresh. */}
+            {claims.filter(isEditable).sort((a, b) => Number(b.circleId === targetCircleId) - Number(a.circleId === targetCircleId)
+              || Number(b.status === "verified") - Number(a.status === "verified")).map((claim) => <CircleEditor key={`${claim.circleId}-${claim.status}`} event={event} claim={claim} />)}
           </Fragment>
           {/* Account-wide, so after the event's work rather than inside it
               (ADR-0043); still keyed on the event so its notice never outlives
@@ -414,6 +420,9 @@ export default function CirclePortalApp() {
 
   </div>;
 }
+
+/** A circle fills in its details while its claim waits; they are published once it is approved. */
+const isEditable = (claim: ClaimSummary) => claim.status === "verified" || claim.status === "pending";
 
 /** What this account holds in an event, as the picker says it; nothing until the event has been read. */
 function claimSummaryLabel(claims: readonly ClaimSummary[] | undefined, t: ReturnType<typeof usePortalText>) {
@@ -501,7 +510,7 @@ function ClaimList({ claims, session, onChanged }: { claims: ClaimSummary[]; ses
         <div>
           <b>{claim.circleName}</b>
         </div>
-        {claim.status === "verified" && <a href={`#circle-editor-${claim.circleId}`}>{t("編輯資料")}</a>}
+        {isEditable(claim) && <a href={`#circle-editor-${claim.circleId}`}>{t("編輯資料")}</a>}
         <span className={styles[`claim_${claim.status}`]}>{
           t({ pending: "審核中", verified: "已通過", rejected: "已婉拒", revoked: "已撤銷", withdrawn: "已撤回" }[claim.status])
         }</span>
@@ -566,7 +575,7 @@ function ClaimDestination({ circleId, claims, ready, failed, canSwitchEvent, onC
   const [result, setResult] = useState<{ circle: CircleMatch | null; error?: PortalNotice } | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [created, setCreated] = useState<Awaited<ReturnType<typeof createClaim>> | null>(null);
-  const claim = claims.find((item) => item.circleId === circleId && (item.status === "verified" || item.status === "pending"));
+  const claim = claims.find((item) => item.circleId === circleId && isEditable(item));
   useEffect(() => {
     if (!ready || claim) return;
     let active = true;
@@ -580,8 +589,8 @@ function ClaimDestination({ circleId, claims, ready, failed, canSwitchEvent, onC
   if (failed) return <section className={styles.card}>{proof}<p role="status">{t("無法讀取認領資料。")}</p><button type="button" onClick={onChanged}>{t("重新讀取")}</button></section>;
   if (!ready) return <p className={styles.notice} role="status">{t("正在讀取社團…")}</p>;
   if (claim) return <section className={styles.card}><h2>{claim.circleName}</h2>{claim.status === "verified"
-    ? <a href={`#circle-editor-${claim.circleId}`}>{t("管理社團資料")}</a>
-    : created?.id === claim.id && proof ? proof : <p>{t("審核中，進度見「我的社團」。")}</p>}</section>;
+    ? <a className={styles.backLink} href={`#circle-editor-${claim.circleId}`}>{t("管理社團資料")}</a>
+    : <>{created?.id === claim.id && proof ? proof : <p>{t("審核中，進度見「我的社團」。")}</p>}<a className={styles.backLink} href={`#circle-editor-${claim.circleId}`}>{t("先填寫社團資料")}</a></>}</section>;
   if (!result) return <p className={styles.notice} role="status">{t("正在讀取社團…")}</p>;
   if (result.error) return <section className={styles.card}><p className={styles.error} role="status">{portalNotice(result.error, locale)}</p><button type="button" onClick={() => { setResult(null); setAttempt((value) => value + 1); }}>{t("重新讀取")}</button></section>;
   // Same words as the refusal `createClaim` would give after the form was filled in.
@@ -594,7 +603,7 @@ function ClaimDestination({ circleId, claims, ready, failed, canSwitchEvent, onC
  * the page appears only once a claim exists, so on its own the form did not
  * say it was the first of three steps, or that it was the place to begin.
  */
-const FIRST_CLAIM_STEPS = ["認領社團", "驗證身分", "編輯社團資料"] as const;
+const FIRST_CLAIM_STEPS = ["認領社團", "填寫社團資料", "確認後公開"] as const;
 
 function FirstClaimSteps() {
   const t = usePortalText();
@@ -629,7 +638,7 @@ function ClaimForm({ onCreated, canSwitchEvent, initialCircle = null, firstClaim
   return <section className={styles.card}>
     <h2>{t("認領社團")}</h2>
     {firstClaim && <FirstClaimSteps />}
-    <p>{t("搜尋你的社團並附上社團的公開頁面，管理者確認後就能編輯。")}</p>
+    <p>{t("搜尋你的社團並附上社團的公開頁面。送出後就能填寫資料，管理者確認後公開。")}</p>
 
     <label htmlFor="portal-search">{t("社團名稱")}</label>
     <input id="portal-search" value={query} onChange={(event) => { setQuery(event.target.value); setSelected(null); setTargetUrl(""); }} placeholder={t("輸入至少 2 個字")} />
@@ -654,7 +663,7 @@ function ClaimForm({ onCreated, canSwitchEvent, initialCircle = null, firstClaim
             kind: "ok",
             message: result.status === "verified" ? "已自動通過驗證。"
               : result.challenge ? "已建立認領。請把下方驗證碼公開貼在該連結頁面，再回到「我的社團」按重新驗證。"
-                : "已送出，等待管理者人工核對。",
+                : "已送出，等待管理者人工核對。你可以先填寫社團資料。",
           });
           onCreated(result);
         })
@@ -756,6 +765,9 @@ function ReviewSummary({ fields }: { fields: CircleOverrideFields }) {
 
 function CircleEditor({ event, claim }: { event: EventDefinition; claim: ClaimSummary }) {
   const t = usePortalText();
+  // Waiting for approval: only text is taken, and nothing about a public page
+  // (sharing it, hiding or deleting its content) applies yet.
+  const pending = claim.status === "pending";
   const { locale, addressLocale } = useLocale();
   const [fields, setFields] = useState<CircleOverrideFields>({});
   // Keep separators and in-progress IME text intact while the author types.
@@ -846,7 +858,7 @@ function CircleEditor({ event, claim }: { event: EventDefinition; claim: ClaimSu
         const initialFields = result.fields ?? {};
         // The stored draft wins over the saved record: it is the newer of the
         // two by construction, and dropping it is one click away.
-        const stored = readStoredDraft(claim.circleId);
+        const stored = readStoredDraft(claim.id);
         const restored = !!stored && JSON.stringify(stored.fields) !== JSON.stringify(initialFields);
         setFields(restored ? stored.fields : initialFields);
         setListInputs(restored ? stored.listInputs ?? {} : {});
@@ -854,7 +866,7 @@ function CircleEditor({ event, claim }: { event: EventDefinition; claim: ClaimSu
         setDraftRestoredAt(restored ? stored.savedAt : null);
         setOwnContent({});
         setRevertedDraft(null);
-        if (!restored) forgetStoredDraft(claim.circleId);
+        if (!restored) forgetStoredDraft(claim.id);
         setSavedFields(initialFields);
         setHidden(!!result.postEventHidden);
         setSaved(result.status !== "none");
@@ -888,7 +900,7 @@ function CircleEditor({ event, claim }: { event: EventDefinition; claim: ClaimSu
         setHydrationError(errorMessage(error));
       });
     return () => { active = false; };
-  }, [claim.circleId, hydrationAttempt]);
+  }, [claim.circleId, claim.id, hydrationAttempt]);
 
   // Written on every edit rather than on a button: a draft that needs an action
   // to exist is one the author remembers only after losing the tab.
@@ -896,9 +908,9 @@ function CircleEditor({ event, claim }: { event: EventDefinition; claim: ClaimSu
   useEditorSaveStatus(hydrated && draftDiffersFromSaved, status.kind === "busy" && status.message === "儲存中…", savedAt);
   useEffect(() => {
     if (!hydrated) return;
-    if (!draftDiffersFromSaved) forgetStoredDraft(claim.circleId);
-    else writeStoredDraft(claim.circleId, { fields, listInputs, stagedThumbnailKey, savedAt: new Date().toISOString() });
-  }, [claim.circleId, draftDiffersFromSaved, fields, hydrated, listInputs, stagedThumbnailKey]);
+    if (!draftDiffersFromSaved) forgetStoredDraft(claim.id);
+    else writeStoredDraft(claim.id, { fields, listInputs, stagedThumbnailKey, savedAt: new Date().toISOString() });
+  }, [claim.id, draftDiffersFromSaved, fields, hydrated, listInputs, stagedThumbnailKey]);
 
   // Going back to what is saved throws away unsaved work, so what it replaced
   // is kept until the next edit: a revert pressed by mistake is undone from the
@@ -907,7 +919,7 @@ function CircleEditor({ event, claim }: { event: EventDefinition; claim: ClaimSu
   const discardDraft = () => {
     setRevertedDraft({ fields, listInputs, stagedThumbnailKey });
     setStatus(IDLE);
-    forgetStoredDraft(claim.circleId);
+    forgetStoredDraft(claim.id);
     setFields(savedFields);
     setListInputs({});
     setStagedThumbnailKey(null);
@@ -1165,7 +1177,8 @@ function CircleEditor({ event, claim }: { event: EventDefinition; claim: ClaimSu
 
   return <section id={`circle-editor-${claim.circleId}`} className={`${styles.card} ${styles.editorCard}`} aria-busy={!hydrated && !hydrationError}>
     <h2>{t("編輯：{name}", { name: claim.circleName })}</h2>
-    <p>{t("儲存後約一分鐘內公開。社團名稱、攤位與日期無法在此修改；名稱有誤請聯絡管理者。")}</p>
+    <p>{t(pending ? "認領通過後會自動公開你儲存的內容，圖片也要等通過後才能上傳。社團名稱、攤位與日期無法在此修改；名稱有誤請聯絡管理者。"
+      : "儲存後約一分鐘內公開。社團名稱、攤位與日期無法在此修改；名稱有誤請聯絡管理者。")}</p>
 
     {!hydrated && !hydrationError && <p className={styles.notice} role="status">{t("正在載入已儲存內容，完成前無法編輯。")}</p>}
     {hydrationError && <p className={styles.error} role="alert">
@@ -1195,14 +1208,14 @@ function CircleEditor({ event, claim }: { event: EventDefinition; claim: ClaimSu
       <p id={`sale-limit-${claim.circleId}`} className={styles.editorHint}>{t("最多 {max} 字", { max: OVERRIDE_LIMITS.saleInfo })}</p>
     </div>
 
-    <div className={styles.editorSection}>
+    {!pending && <div className={styles.editorSection}>
       {fieldHead("catalogImages", "品書", <h3>{t("本次品書")}</h3>)}
       <CatalogImagesField
         circleId={claim.circleId} images={fields.catalogImages ?? []} busy={status.kind === "busy"}
         onUpdate={(update) => setFields((current) => ({ ...current, catalogImages: update(current.catalogImages ?? []) }))}
         onUploading={(active) => setStatus(active ? { kind: "busy", message: "上傳品書中…" } : IDLE)}
       />
-    </div>
+    </div>}
 
     <div className={styles.editorSection}>
       <h3>{t("作者與作品")}</h3>
@@ -1228,7 +1241,7 @@ function CircleEditor({ event, claim }: { event: EventDefinition; claim: ClaimSu
       {CIRCLE_OVERRIDE_LIST_FIELDS.map(({ key, label }) => <Fragment key={key}>{listField(key, label)}</Fragment>)}
     </div>
 
-    <div className={styles.editorSection}>
+    {!pending && <div className={styles.editorSection}>
       {fieldHead("thumbnail", "代表圖", <h3>{t("代表圖")}</h3>)}
       <div className={styles.thumbnailLayout}>
         {/* The only check left on an external address is whether it is really
@@ -1302,7 +1315,7 @@ function CircleEditor({ event, claim }: { event: EventDefinition; claim: ClaimSu
           />
         </div>
       </div>
-    </div>
+    </div>}
 
     <div className={styles.editorSection}>
       {fieldHead("links", "連結", <h3>{t("連結")}</h3>)}
@@ -1366,7 +1379,7 @@ function CircleEditor({ event, claim }: { event: EventDefinition; claim: ClaimSu
 
       </fieldset>
 
-      {saved && hydrated && <CirclePageShare
+      {saved && hydrated && !pending && <CirclePageShare
         event={event} circle={{ id: claim.circleId, name: claim.circleName }}
         records={baseRecords} failed={baselineFailed && !baseRecords} onRetry={retryBaseline}
         fields={fields} savedFields={savedFields}
@@ -1426,15 +1439,15 @@ function CircleEditor({ event, claim }: { event: EventDefinition; claim: ClaimSu
                 const savingFields = { ...reviewedFields };
                 setStatus({ kind: "busy", message: "儲存中…" });
                 void saveOverride(claim.circleId, savingFields, null, reviewedThumbnailKey ?? undefined)
-                  .then(() => {
+                  .then((answer) => {
                     setSavedAt(Date.now());
                     setSaved(true);
                     setSavedFields(savingFields);
-                    forgetStoredDraft(claim.circleId);
+                    forgetStoredDraft(claim.id);
                     setDraftRestoredAt(null);
                     setStagedThumbnailKey(null);
                     setReviewedThumbnailKey(null);
-                    setStatus({ kind: "ok", message: SAVED_MESSAGE });
+                    setStatus({ kind: "ok", message: answer.pending ? DRAFT_SAVED_MESSAGE : SAVED_MESSAGE });
                     closeReview();
                   })
                   .catch((error: unknown) => setStatus({ kind: "error", message: errorMessage(error) }));
@@ -1446,7 +1459,7 @@ function CircleEditor({ event, claim }: { event: EventDefinition; claim: ClaimSu
             {status.kind === "error" && !status.at && <p className={styles.error} role="status">{portalNotice(status.message, locale)}</p>}
           </div>
           : <div className={styles.livePreview}>
-            <small>{t("尚未儲存")}</small>
+            <small>{t(saved && !draftDiffersFromSaved ? "已儲存" : "尚未儲存")}</small>
             <div className={styles.previewHeading}>
               <h3>{t("公開預覽")}</h3>
               {/* `useModalFocus` returns focus here on close, so the button
@@ -1475,7 +1488,7 @@ function CircleEditor({ event, claim }: { event: EventDefinition; claim: ClaimSu
     </div>
 
     {/* These settings act independently of the form's preview and save. */}
-    <div className={styles.editorAfter} inert={reviewOpen ? true : undefined}>
+    {!pending && <div className={styles.editorAfter} inert={reviewOpen ? true : undefined}>
       <fieldset className={styles.editorFieldset} disabled={!hydrated || reviewOpen}>
         <div className={styles.editorAfterRow}>
           {/* Saved on the spot rather than with the draft: it is one switch with an
@@ -1534,7 +1547,7 @@ function CircleEditor({ event, claim }: { event: EventDefinition; claim: ClaimSu
                 .then(() => {
                   setFields({});
                   setListInputs({});
-                  forgetStoredDraft(claim.circleId);
+                  forgetStoredDraft(claim.id);
                   setDraftRestoredAt(null);
                   setSavedFields({});
                   setHidden(false);
@@ -1550,6 +1563,6 @@ function CircleEditor({ event, claim }: { event: EventDefinition; claim: ClaimSu
         {status.at === "delete" && status.kind !== "busy" && <p className={status.kind === "error" ? styles.error : styles.notice} role="status">{portalNotice(status.message, locale)}</p>}
         </div>}
       </fieldset>
-    </div>
+    </div>}
   </section>;
 }

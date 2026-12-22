@@ -368,6 +368,7 @@ test("refuses fields the circle may not author", () => {
   assert.equal(overrides.isCircleOverrideFields({ id: "ff47-other" }), false);
   assert.equal(overrides.isCircleOverrideFields({ sourceRow: 12 }), false);
   assert.equal(overrides.isCircleOverrideFields({ name: "改名" }), false);
+  assert.equal(overrides.isCircleOverrideFields({ "": "x", 任意欄位: "y" }), false, "an empty field name does not hide the others");
 });
 
 test("a circle category must come from the active event catalog", () => {

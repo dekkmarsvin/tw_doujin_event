@@ -27,6 +27,7 @@ const CIRCLE_NAME = "北風畫室";
 const CIRCLE_ID = "c-900001";
 const CIRCLE_PAGE = "https://example.test/northwind";
 const PEN_NAME = "驗收用筆名";
+const EARLY_SALE = "審核前先填的販售資訊";
 // The label text also names this field's inherit/clear buttons, so the input is
 // addressed by its own id rather than by a label match that has three answers.
 const penField = (page) => page.locator(`input[id^="pen-"]`);
@@ -62,10 +63,41 @@ try {
   await circle.getByRole("button", { name: "撤回", exact: true }).waitFor();
   await circle.getByRole("button", { name: "送出認領", exact: true }).waitFor({ state: "hidden" });
   assert.match(await mine.innerText(), /審核中/, "a submitted claim is pending, not granted");
-  // Until an admin says yes there is nothing to edit: a claim that let a
-  // stranger write immediately is the failure this step exists for.
-  assert.equal(await circle.getByRole("button", { name: "預覽並送出", exact: true }).count(), 0, "a pending claim cannot edit yet");
+  // The circle fills in its details while it waits. Until an admin says yes no
+  // reader gets them: a claim that let a stranger publish is the failure this
+  // step exists for.
+  const publicOverlay = async () => (await fetch(`${base}/data/events/sample/overrides.json`)).text();
+  const waiting = circle.locator(`#circle-editor-${CIRCLE_ID}`);
+  const earlySale = waiting.getByRole("textbox", { name: "販售資訊", exact: true });
+  await waiting.getByText(/^認領通過後會自動公開你儲存的內容/).waitFor();
+  await circle.getByRole("link", { name: "先填寫社團資料", exact: true }).click();
+  await earlySale.fill(EARLY_SALE);
+  assert.equal(await waiting.locator('input[type="file"]').count(), 0, "pictures wait for the approval");
   await journey.capture(circle, "portal-claim-pending");
+  await waiting.getByRole("button", { name: "預覽並送出", exact: true }).click();
+  await waiting.getByRole("button", { name: "確認儲存", exact: true }).click();
+  await waiting.getByText("已儲存，認領通過後會自動公開。", { exact: true }).waitFor();
+  assert.equal(await waiting.getByRole("complementary", { name: "即時公開預覽" }).getByText("尚未儲存").count(), 0, "the preview no longer calls it unsaved");
+  assert.equal(await waiting.getByRole("region", { name: "分享公開頁" }).count(), 0, "there is no public page of theirs to share yet");
+  assert.equal(await waiting.getByText("刪除資料", { exact: true }).count(), 0);
+  await journey.capture(circle, "portal-claim-pending-saved");
+  await circle.reload();
+  await circle.waitForFunction((expected) => document.querySelector('textarea[id^="sale-"]')?.value === expected, EARLY_SALE);
+  // Two accounts can wait for the same circle on one computer: what the other
+  // one left unsent here is not this claim's.
+  // A draft stored under the circle, as before, is not either.
+  await circle.evaluate((id) => {
+    for (const key of ["another-claim", id]) localStorage.setItem(`circle-portal-draft:${key}`, JSON.stringify({
+      fields: { saleInfo: "另一個帳號沒送出的內容" }, savedAt: new Date().toISOString() }));
+  }, CIRCLE_ID);
+  await circle.reload();
+  await circle.waitForFunction(() => document.querySelector('textarea[id^="sale-"]')?.value);
+  assert.equal(await earlySale.inputValue(), EARLY_SALE, "another account's unsent text stays out of this one's editor");
+  assert.match(await circle.evaluate(() => localStorage.getItem("circle-portal-draft:another-claim")), /另一個帳號/, "and is still there for that account");
+  await circle.evaluate((id) => {
+    for (const key of ["another-claim", id]) localStorage.removeItem(`circle-portal-draft:${key}`);
+  }, CIRCLE_ID);
+  assert.doesNotMatch(await publicOverlay(), new RegExp(EARLY_SALE), "readers get nothing before the approval");
 
   // 3. The admin is a different person with a different inbox.
   const admin = await signIn(journey, ADMIN, "circle");
@@ -88,6 +120,7 @@ try {
   await panel.getByText(`已核准「${CIRCLE_NAME}」。`, { exact: true }).waitFor();
   await claimRow.waitFor({ state: "hidden" });
   await journey.capture(admin, "portal-claim-approved");
+  assert.match(await publicOverlay(), new RegExp(EARLY_SALE), "the approval publishes it without the circle coming back");
 
   await circle.goto(`${base}/?event=sample`);
   await circle.getByRole("button", { name: /^我的：/ }).click();
@@ -394,8 +427,8 @@ try {
   // request fails. A reload must recover the newer unsaved value.
   const unsavedPen = "預覽失敗時仍保留的筆名";
   await penField(circle).fill(unsavedPen);
-  await circle.waitForFunction(({ id, pen }) => JSON.parse(localStorage.getItem(`circle-portal-draft:${id}`) ?? "null")?.fields.pen === pen,
-    { id: CIRCLE_ID, pen: unsavedPen });
+  await circle.waitForFunction((pen) => Object.entries(localStorage)
+    .some(([key, value]) => key.startsWith("circle-portal-draft:") && JSON.parse(value).fields.pen === pen), unsavedPen);
   await circle.reload();
   await sharing.getByText("無法取得攤位資料，宣傳文字暫時無法產生。").waitFor();
   assert.equal(await penField(circle).inputValue(), unsavedPen, "failed preview does not discard the local draft on reload");
