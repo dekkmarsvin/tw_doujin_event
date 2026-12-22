@@ -24,16 +24,16 @@ const WORKSPACES = [
 /** Before sign-in: both workspaces side by side, each saying what it is for. */
 export function WorkspaceEntries({ current, className }: { current: Workspace; className?: string }) {
   const t = usePortalText();
-  const { locale } = useLocale();
+  const { addressLocale } = useLocale();
   return <div className={className ? `${styles.entries} ${className}` : styles.entries}>
     <nav aria-label={t("工作區")}>
       <ul>{WORKSPACES.map((workspace) => <li key={workspace.id}>
-        <a href={localizedHref(workspace.href, locale)} aria-current={workspace.id === current ? "page" : undefined}><b>{t(workspace.label)}</b><small>{t(workspace.description)}</small></a>
+        <a href={localizedHref(workspace.href, addressLocale)} aria-current={workspace.id === current ? "page" : undefined}><b>{t(workspace.label)}</b><small>{t(workspace.description)}</small></a>
       </li>)}</ul>
     </nav>
     {/* What each workspace opens lives on its own public page, so signing in
         stays one short step for people who already know. */}
-    <p><a href={localizedHref("/portal/", locale)} className={styles.introLink}>{t("第一次使用？看看社團和主辦能做什麼")}</a></p>
+    <p><a href={localizedHref("/portal/", addressLocale)} className={styles.introLink}>{t("第一次使用？看看社團和主辦能做什麼")}</a></p>
   </div>;
 }
 

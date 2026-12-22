@@ -87,7 +87,7 @@ export default function ReaderHelp({ eventId, dataLastUpdatedLabel, inline = fal
   const [open, setOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
-  const { locale } = useLocale();
+  const { addressLocale } = useLocale();
   const t = useMessages(MESSAGES);
 
   useEffect(() => {
@@ -138,11 +138,11 @@ export default function ReaderHelp({ eventId, dataLastUpdatedLabel, inline = fal
         <h3 id="reader-circle-entry-title">{t("circleTitle")}</h3>
         {/* Names the event on screen: without it the portal opens on the last event
             this browser maintained, or the nearest by date, not the one being read. */}
-        <p>{t("circleBefore")}<a href={localizedHref(`/circle?${new URLSearchParams({ event: eventId })}`, locale)}>{t("circleLink")}</a>{t("circleAfter")}<a href={localizedHref("/portal/#circle", locale)}>{t("whatYouCanDo")}</a></p>
+        <p>{t("circleBefore")}<a href={localizedHref(`/circle?${new URLSearchParams({ event: eventId })}`, addressLocale)}>{t("circleLink")}</a>{t("circleAfter")}<a href={localizedHref("/portal/#circle", addressLocale)}>{t("whatYouCanDo")}</a></p>
       </section>
       <section className={styles.circleEntry} aria-labelledby="reader-organizer-entry-title">
         <h3 id="reader-organizer-entry-title">{t("organizerTitle")}</h3>
-        <p>{t("organizer")}<a href={localizedHref("/portal/#organizer", locale)}>{t("whatYouCanDo")}</a></p>
+        <p>{t("organizer")}<a href={localizedHref("/portal/#organizer", addressLocale)}>{t("whatYouCanDo")}</a></p>
       </section>
       <section className={styles.about} aria-labelledby="reader-about-title">
         <h3 id="reader-about-title">{t("about")}</h3>

@@ -1,16 +1,24 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { DEFAULT_LOCALE, isLocale, type Locale } from "./locale";
-import { initialLocale, LOCALE_CHANGE_EVENT, storeLocale, switchLocaleUrl } from "./locale-browser";
+import { chosenLocale, initialLocale, LOCALE_CHANGE_EVENT, storeLocale, switchLocaleUrl } from "./locale-browser";
 import { translate, type MessageCatalog, type MessageParams } from "./messages";
 
-type LocaleState = { locale: Locale; setLocale: (locale: Locale) => void };
+type LocaleState = {
+  locale: Locale;
+  /** The language for page metadata and same-site links (see `chosenLocale`). */
+  addressLocale: Locale;
+  setLocale: (locale: Locale) => void;
+};
 
 /**
  * Outside a provider every component reads Traditional Chinese, so a surface
  * this period does not translate (Organizer, Admin, map contribution) keeps
  * rendering exactly what it rendered before without knowing locales exist.
  */
-const LocaleContext = createContext<LocaleState>({ locale: DEFAULT_LOCALE, setLocale: () => undefined });
+const LocaleContext = createContext<LocaleState>({ locale: DEFAULT_LOCALE, addressLocale: DEFAULT_LOCALE, setLocale: () => undefined });
+
+/** The interface language together with the one this address and browser were told to use. */
+const shownIn = (locale: Locale) => ({ locale, addressLocale: chosenLocale(window.location.href) });
 
 /**
  * Holds the interface language for one page.
@@ -23,12 +31,14 @@ const LocaleContext = createContext<LocaleState>({ locale: DEFAULT_LOCALE, setLo
  * `?lang=` arriving on someone else's link changes this visit alone.
  */
 export function LocaleProvider({ children, initial }: { children: ReactNode; initial?: Locale }) {
-  const [locale, setState] = useState<Locale>(() => initial ?? (typeof window === "undefined" ? DEFAULT_LOCALE : initialLocale(window.location.href)));
+  const [{ locale, addressLocale }, setState] = useState(() => initial || typeof window === "undefined"
+    ? { locale: initial ?? DEFAULT_LOCALE, addressLocale: initial ?? DEFAULT_LOCALE }
+    : shownIn(initialLocale(window.location.href)));
 
   useEffect(() => {
     // Back and forward can cross a `lang` the page itself wrote.
-    const onPopState = () => setState(initialLocale(window.location.href));
-    const onChange = (event: Event) => { const next = (event as CustomEvent<unknown>).detail; if (isLocale(next)) setState(next); };
+    const onPopState = () => setState(shownIn(initialLocale(window.location.href)));
+    const onChange = (event: Event) => { const next = (event as CustomEvent<unknown>).detail; if (isLocale(next)) setState(shownIn(next)); };
     window.addEventListener("popstate", onPopState);
     window.addEventListener(LOCALE_CHANGE_EVENT, onChange);
     return () => { window.removeEventListener("popstate", onPopState); window.removeEventListener(LOCALE_CHANGE_EVENT, onChange); };
@@ -37,11 +47,11 @@ export function LocaleProvider({ children, initial }: { children: ReactNode; ini
   const setLocale = useCallback((next: Locale) => {
     storeLocale(next);
     window.history.replaceState(window.history.state, "", switchLocaleUrl(window.location.href, next));
-    setState(next);
+    setState(shownIn(next));
     window.dispatchEvent(new CustomEvent(LOCALE_CHANGE_EVENT, { detail: next }));
   }, []);
 
-  const value = useMemo(() => ({ locale, setLocale }), [locale, setLocale]);
+  const value = useMemo(() => ({ locale, addressLocale, setLocale }), [locale, addressLocale, setLocale]);
   return <LocaleContext.Provider value={value}>{children}</LocaleContext.Provider>;
 }
 

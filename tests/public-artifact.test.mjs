@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import test, { after } from "node:test";
-import { closePublishedSite, readPublished } from "./support/published-site.mjs";
+import { closePublishedSite, introductionPaths, readPublished } from "./support/published-site.mjs";
 
 async function readTextAssets(directory) {
   const entries = await readdir(directory, { withFileTypes: true });
@@ -127,8 +127,7 @@ test("keeps the reader separate from the control surfaces but linked to them", a
  */
 test("the circle page script is its own public entry, outside the offline shell", async () => {
   const dist = (path) => new URL(`../dist/${path}`, import.meta.url);
-  const sitemap = await readPublished("sitemap.xml");
-  const circlePage = new URL([...sitemap.matchAll(/<loc>(.*?)<\/loc>/g)].map(([, loc]) => loc).find((loc) => loc.includes("/circles/"))).pathname;
+  const circlePage = (await introductionPaths()).find((path) => path.includes("/circles/"));
   const pageAssets = assetsIn(await readPublished(`${circlePage.slice(1)}index.html`));
   const readerAssets = assetsIn(await readFile(dist("index.html"), "utf8"));
   const own = pageAssets.filter((asset) => !readerAssets.includes(asset));
@@ -152,8 +151,7 @@ test("the circle page script is its own public entry, outside the offline shell"
  * so showing it asks the server nothing.
  */
 test("every public entry page opens with one header whose 登入 keeps the page's context", async () => {
-  const sitemap = await readPublished("sitemap.xml");
-  const paths = [...sitemap.matchAll(/<loc>(.*?)<\/loc>/g)].map(([, loc]) => new URL(loc).pathname);
+  const paths = await introductionPaths();
   const eventPage = paths.find((path) => /^\/events\/[^/]+\/$/.test(path));
   const circlePage = paths.find((path) => path.startsWith(`${eventPage}circles/`));
   const eventId = eventPage.split("/")[2];

@@ -341,7 +341,7 @@ export function SearchResults({ records, circleCount, catalogStatus, catalogErro
   onClearQuery: () => void;
 }) {
   const [visibleCount, setVisibleCount] = useState(RESULT_LIMIT);
-  const { locale } = useLocale();
+  const { locale, addressLocale } = useLocale();
   const t = useMessages(MESSAGES);
   const loadingCatalog = catalogStatus === "loading";
   return <section className={styles.results} aria-label={t("results")} aria-live="polite">
@@ -362,7 +362,7 @@ export function SearchResults({ records, circleCount, catalogStatus, catalogErro
         // where the reader is asking why a row is here.
         const reasons = density === "informative" ? matchReasons.get(record.recordId) ?? [] : [];
         return <article key={record.recordId} className={`${selectedId === record.recordId ? styles.selectedResult : ""} ${density === "compact" ? styles.compactResult : ""}`}>
-          <a href={localizedHref(circlePath(record.placement.eventId, record.circle.id), locale)} className={`${styles.resultMain} ${mediaCount > 0 && thumbnail ? styles.resultWithMedia : ""}`} onClick={(click) => {
+          <a href={localizedHref(circlePath(record.placement.eventId, record.circle.id), addressLocale)} className={`${styles.resultMain} ${mediaCount > 0 && thumbnail ? styles.resultWithMedia : ""}`} onClick={(click) => {
             if (click.button !== 0 || click.metaKey || click.ctrlKey || click.shiftKey || click.altKey) return;
             click.preventDefault();
             onSelect(record);
@@ -508,7 +508,7 @@ export function CircleDetails({ owned = false, record, sharedRecords, movedDesti
 }) {
   const [newGroup, setNewGroup] = useState("");
   const [mediaSelection, setMediaSelection] = useState({ circleId: "", index: 0 });
-  const { locale } = useLocale();
+  const { locale, addressLocale } = useLocale();
   const t = useMessages(MESSAGES);
   if (!record) return <section className={styles.detailEmpty} aria-label={t("boothDetails")}><span><UiIcon name="map-pin" /></span><b>{t("chooseBooth")}</b></section>;
   const activeMediaIndex = mediaSelection.circleId === record.circle.id ? mediaSelection.index : 0;
@@ -546,7 +546,7 @@ export function CircleDetails({ owned = false, record, sharedRecords, movedDesti
         <b>{t("sources")}</b>
         {record.sources.map((source) => <div key={`${source.provider}-${source.contentType}`}><span><strong>{sourceProviderLabel(source, locale)}</strong>{source.label && <small>{sourceTitleLabel(source, locale)}</small>}{SOURCE_STATUS_NOTE[source.status] && <small>{t(SOURCE_STATUS_NOTE[source.status]!)}</small>}<small>{sourceDateLabel(source, locale)}</small></span>{source.url && <a href={source.url} target="_blank" rel="noreferrer" aria-disabled={readOnly || undefined} tabIndex={readOnly ? -1 : undefined} onClick={readOnly ? preventLinkActivation : undefined}>{t("originalSource")} <UiIcon name="external" /></a>}</div>)}
       </div>}
-      {owned && !readOnly ? <p className={styles.claimEntry}><OwnedCircleLink eventId={record.placement.eventId} circleId={record.circle.id} /></p> : (floating || embedded) && !readOnly && <p className={styles.claimEntry}>{t("claimQuestion")}<a href={localizedHref(`/circle?${new URLSearchParams({ event: record.placement.eventId, circle: record.circle.id })}`, locale)}>{t("claim")}</a></p>}
+      {owned && !readOnly ? <p className={styles.claimEntry}><OwnedCircleLink eventId={record.placement.eventId} circleId={record.circle.id} /></p> : (floating || embedded) && !readOnly && <p className={styles.claimEntry}>{t("claimQuestion")}<a href={localizedHref(`/circle?${new URLSearchParams({ event: record.placement.eventId, circle: record.circle.id })}`, addressLocale)}>{t("claim")}</a></p>}
     </div>;
   // The scroll region must be reachable with Tab so keyboard users can scroll it.
   // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex

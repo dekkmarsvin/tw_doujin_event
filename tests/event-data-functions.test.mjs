@@ -146,6 +146,7 @@ test("event and circle introductions and the sitemap are built from the publishe
   assert.equal(redirect.headers.get("location"), "https://example.com/events/sample/");
   assert.equal((await get("/events/sample/circles/unknown/")).status, 404);
   assert.equal((await get("/events/unpublished/")).status, 404);
-  const sitemap = await (await sitemapResponse(env, new Request("https://example.com/sitemap.xml"))).text();
-  for (const path of ["/", "/events/sample/", `/events/sample/circles/${circleId}/`, "/portal/"]) assert.ok(sitemap.includes(`https://map.kotoban.top${path}</loc>`), path);
+  const sitemap = await (await sitemapResponse(env)).text();
+  for (const path of ["/", "/events/sample/", "/portal/"]) assert.ok(sitemap.includes(`https://map.kotoban.top${path}</loc>`), path);
+  assert.ok(!sitemap.includes("/circles/"), "circle pages are reached from their event, so events are not lost among thousands of them");
 });

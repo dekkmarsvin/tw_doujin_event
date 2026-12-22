@@ -28,12 +28,12 @@ const resolve = (): ResolvedUrlEvent => resolveUrlEvent(
 export default function EventEntry() {
   const [view, setView] = useState(() => readerView(new URL(typeof window === "undefined" ? "https://event.invalid/" : window.location.href)));
   const [resolved, setResolved] = useState<ResolvedUrlEvent>(resolve);
-  const { locale } = useLocale();
+  const { addressLocale } = useLocale();
 
   useEffect(() => {
     // EventMapApp owns valid event/selection metadata after catalog resolution.
-    if (resolved.kind !== "event") applyReaderMetadata(pageMetadata(undefined, undefined, [], locale), resolved.kind === "unpublished");
-  }, [locale, resolved]);
+    if (resolved.kind !== "event") applyReaderMetadata(pageMetadata(undefined, undefined, [], addressLocale), resolved.kind === "unpublished");
+  }, [addressLocale, resolved]);
 
   useEffect(() => {
     const onPopState = () => {

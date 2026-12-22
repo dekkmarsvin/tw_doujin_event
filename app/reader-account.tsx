@@ -129,7 +129,7 @@ export default function ReaderAccountMenu({ account, event, day, textScale, onTe
   className?: string;
 }) {
   const t = useMessages(MESSAGES);
-  const { locale } = useLocale();
+  const { locale, addressLocale } = useLocale();
   const planning = useReaderPlanning();
   const publication = useCircleCatalog(event.id);
   const [logoutError, setLogoutError] = useState(false);
@@ -176,7 +176,7 @@ export default function ReaderAccountMenu({ account, event, day, textScale, onTe
   const roleDot = accountAttention(account, now);
   const dot = planning.storageError || roleDot === "bad" ? "bad" : !online || roleDot === "warn" ? "warn" : updated || roleDot === "info" ? "info" : null;
   const label = session ? t("openSignedIn", { email: session.email }) : t("open");
-  const circleHref = (circleId?: string) => localizedHref(`/circle?${new URLSearchParams({ event: event.id, ...(circleId ? { circle: circleId } : {}) })}`, locale);
+  const circleHref = (circleId?: string) => localizedHref(`/circle?${new URLSearchParams({ event: event.id, ...(circleId ? { circle: circleId } : {}) })}`, addressLocale);
 
   return <div ref={root} className={`${styles.menu} ${className ?? ""}`} data-reader-menu>
     {/* Beside the button where there is room: the two states that change what the reader can rely on. */}
@@ -217,13 +217,13 @@ export default function ReaderAccountMenu({ account, event, day, textScale, onTe
         </div>
         <button className={styles.inline} onClick={() => { setLogoutError(false); void endReaderSession().catch(() => setLogoutError(true)); }}>{t("signOut")}</button>
         {logoutError && <p role="alert">{t("logoutError")}</p>}
-      </Section> : <a className={styles.signIn} href={localizedHref(publicLoginHref({ eventId: event.id }), locale)}>{t("signIn")}</a>}
+      </Section> : <a className={styles.signIn} href={localizedHref(publicLoginHref({ eventId: event.id }), addressLocale)}>{t("signIn")}</a>}
     </div>
   </div>;
 }
 
 export function RoleSections({ account, event, now }: { account: Account | null; event?: EventDefinition; now: number }) {
-  const { locale } = useLocale();
+  const { locale, addressLocale } = useLocale();
   const t = useMessages(MESSAGES);
   const publication = useCircleCatalog(event?.id ?? "", !!event && !!account?.claims?.some(claim => claim.status === "verified"));
   const catalog = publication.catalog;
@@ -231,7 +231,7 @@ export function RoleSections({ account, event, now }: { account: Account | null;
   const queue = account?.queue;
   const claims = account?.claims?.filter(claim => claim.status !== "withdrawn") ?? [];
   const light = session?.isAdmin ? serviceLight(account?.services ?? null, now) : null;
-  const circleHref = (circleId?: string) => localizedHref(`/circle?${new URLSearchParams({ event: event?.id ?? "", ...(circleId ? { circle: circleId } : {}) })}`, locale);
+  const circleHref = (circleId?: string) => localizedHref(`/circle?${new URLSearchParams({ event: event?.id ?? "", ...(circleId ? { circle: circleId } : {}) })}`, addressLocale);
   return <>
       {queue && <Section title={t("pending")}>
         <Row label={<a href="/admin?section=circles&view=claims">{t("claimsQueue")}</a>}>{queue.pendingClaimCount ?? queue.claims.length}</Row>
@@ -260,8 +260,8 @@ export function RoleSections({ account, event, now }: { account: Account | null;
             {claim.status === "verified" && <>
               {publication.status === "ready" && <small>{placements.length ? t("booth", { codes: [...new Set(placements.map((placement) => placement.boothCode))].join("、") }) : t("notHere")}{circle ? ` · ${circle.media.some((media) => media.kind === "catalog") ? t("catalogLive") : t("catalogNone")}` : ""}</small>}
               <div className={styles.actions}>
-                {circle && <a href={localizedHref(circlePath(event.id, claim.circleId), locale)}>{t("circlePage")}</a>}
-                {first && <a href={localizedHref(readerLink(event, { day: first.day, area: first.area, boothCode: first.boothCode, circleId: claim.circleId }), locale)}>{t("locate")}</a>}
+                {circle && <a href={localizedHref(circlePath(event.id, claim.circleId), addressLocale)}>{t("circlePage")}</a>}
+                {first && <a href={localizedHref(readerLink(event, { day: first.day, area: first.area, boothCode: first.boothCode, circleId: claim.circleId }), addressLocale)}>{t("locate")}</a>}
                 <a href={circleHref(claim.circleId)}>{t("edit")}</a>
               </div>
             </>}

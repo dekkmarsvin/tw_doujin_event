@@ -24,10 +24,19 @@ const env = {
   EVENT_DATA: { get: async (key) => objects.has(key) ? { text: async () => objects.get(key) } : null },
   ASSETS: { fetch: async (request) => new Response(await built(new URL(request.url).pathname.slice(1)), { headers: { "content-type": "text/html" } }) },
 };
+/** Every event, circle and portal introduction, whether or not the sitemap lists it. */
+export async function introductionPaths() {
+  const events = await Promise.all(stage.events.map(async ({ eventId }) => {
+    const { circles, placements } = JSON.parse(await built(`data/events/${eventId}/circles.json`));
+    const placed = new Set(placements.map((placement) => placement.circleId));
+    return [`/events/${eventId}/`, ...circles.filter(({ id }) => placed.has(id)).map(({ id }) => `/events/${eventId}/circles/${id}/`)];
+  }));
+  return [...events.flat(), "/portal/"];
+}
 /** A built page as a deployment serves it, or a plain file from `dist`. */
 export async function readPublished(path) {
   const request = new Request(`https://map.kotoban.top/${path.replace(/index\.html$/, "")}`);
-  if (path === "sitemap.xml") return (await sitemapResponse(env, request)).text();
+  if (path === "sitemap.xml") return (await sitemapResponse(env)).text();
   if (path.startsWith("events/")) return (await discoveryResponse(env, request)).text();
   if (path === "index.html") return (await withPublishedEvents(env, "/", new Response(await built(path), { headers: { "content-type": "text/html" } }))).text();
   return built(path);

@@ -1,7 +1,7 @@
 import { placementStatusLabel } from "./circle-records";
 import { dayDateLabel, fullDateRange } from "./event-calendar";
 import { DEFAULT_LOCALE, LOCALES, localizedHref, type Locale } from "./i18n/locale";
-import { initialLocale, LOCALE_CHANGE_EVENT, storeLocale, switchLocaleUrl } from "./i18n/locale-browser";
+import { chosenLocale, initialLocale, LOCALE_CHANGE_EVENT, storeLocale, switchLocaleUrl } from "./i18n/locale-browser";
 import { translate, type MessageParams } from "./i18n/messages";
 import { PUBLIC_HEADER_MESSAGES } from "./public-header";
 import { PUBLIC_PAGE_LOCALE_ID, PUBLIC_PAGE_MESSAGES } from "./public-page-messages";
@@ -36,8 +36,9 @@ function params(element: Element): MessageParams {
  * catalog or a date helper keyed by what the build wrote, so switching back to
  * Traditional Chinese restores exactly the built page. Names, venues and
  * anything a circle or organizer typed carry no marker and are never touched.
+ * The links and the head follow `addressLocale` instead (see `chosenLocale`).
  */
-export function applyPublicPageLocale(root: Document, locale: Locale) {
+export function applyPublicPageLocale(root: Document, locale: Locale, addressLocale: Locale) {
   root.documentElement.lang = locale;
   root.querySelectorAll("[data-i18n-booths]").forEach((element) => {
     const labels: Record<Locale, string> = JSON.parse(element.getAttribute("data-i18n-booths")!);
@@ -63,16 +64,17 @@ export function applyPublicPageLocale(root: Document, locale: Locale) {
     const label = placementStatusLabel(element.getAttribute("data-i18n-status") as "moved" | "cancelled", locale);
     element.textContent = element.hasAttribute("data-i18n-wrap") ? locale === "en" ? ` (${label})` : `（${label}）` : label;
   });
-  // Same-site links keep the language; the built href is the Chinese one.
+  // Same-site links keep a chosen language; the built href is the Chinese one.
+  // The privacy page has an address per language, so it follows the interface.
   root.querySelectorAll<HTMLAnchorElement>("a[href^='/'], a[href^='?']").forEach((anchor) => {
     const built = builtHrefs.get(anchor) ?? anchor.getAttribute("href")!;
     builtHrefs.set(anchor, built);
     anchor.setAttribute("href", /^\/privacy\/?$/.test(built)
       ? locale === DEFAULT_LOCALE ? "/privacy/" : `/privacy/${locale}/`
-      : localizedHref(built, locale));
+      : localizedHref(built, addressLocale));
   });
   const titles = readTitles(root);
-  const own = titles[locale];
+  const own = titles[addressLocale];
   if (own) {
     root.title = own.title;
     root.querySelector('meta[name="description"]')?.setAttribute("content", own.description);
@@ -134,7 +136,7 @@ function mountSwitcher(root: Document, locale: Locale, onChange: (locale: Locale
 /** Runs once per static page: apply the reader's language and offer the switch. */
 export function startPublicPageLocale() {
   let locale = initialLocale(window.location.href);
-  if (locale !== DEFAULT_LOCALE) applyPublicPageLocale(document, locale);
+  if (locale !== DEFAULT_LOCALE) applyPublicPageLocale(document, locale, chosenLocale(window.location.href));
   const show = mountSwitcher(document, locale, (next) => {
     storeLocale(next);
     window.history.replaceState(window.history.state, "", switchLocaleUrl(window.location.href, next));
@@ -144,7 +146,7 @@ export function startPublicPageLocale() {
     const next = (event as CustomEvent<unknown>).detail;
     if (typeof next !== "string" || next === locale || !(LOCALES as readonly string[]).includes(next)) return;
     locale = next as Locale;
-    applyPublicPageLocale(document, locale);
+    applyPublicPageLocale(document, locale, chosenLocale(window.location.href));
     show?.(locale);
   });
   window.addEventListener("popstate", () => {

@@ -1,5 +1,6 @@
 import { isCircleCatalogPayload } from "../app/circle-records";
 import { parseEventDefinition } from "../app/event-catalog";
+import { eventPath } from "../app/seo";
 import { discoveryPages, PORTAL_INTRO_PATH, sitemapHtml } from "../app/static-discovery";
 import { readEntryJson, readEventIndex, type EventIndexEntry } from "./_event-data";
 import { eventDataUnavailable } from "./_published-events-html";
@@ -62,10 +63,12 @@ export async function discoveryResponse(env: Pick<PortalEnv, "ASSETS" | "EVENT_D
   return notFound(env, request);
 }
 
-/** `GET /sitemap.xml`: the homepage, every published event's pages, the portal introduction. */
-export async function sitemapResponse(env: Pick<PortalEnv, "ASSETS" | "EVENT_DATA">, request: Request) {
-  const paths = ["/"];
-  for (const entry of (await readEventIndex(env)).events) paths.push(...(await eventPages(env, request, entry)).keys());
-  paths.push(PORTAL_INTRO_PATH);
+/**
+ * `GET /sitemap.xml`: the homepage, every published event, the portal
+ * introduction. Circle pages are left to the links on their event page: with
+ * thousands of them listed, Google crawled neither them nor the newest event.
+ */
+export async function sitemapResponse(env: Pick<PortalEnv, "EVENT_DATA">) {
+  const paths = ["/", ...(await readEventIndex(env)).events.map((entry) => eventPath(entry.eventId)), PORTAL_INTRO_PATH];
   return new Response(sitemapHtml(paths), { headers: { "content-type": "application/xml; charset=utf-8", "cache-control": "public, max-age=3600" } });
 }

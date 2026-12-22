@@ -130,7 +130,23 @@ try {
     assert.equal(await page.evaluate(() => document.documentElement.lang), "ja");
     assert.equal(await page.getByRole("link", { name: `配置マップを開く：${events[0].name}`, exact: true }).count(), 1, "the event name is not translated");
     assert.doesNotMatch(page.url(), /lang=/, "a browser default writes nothing into the URL");
+    // Search engines render with an English browser: what they index and follow
+    // must stay the canonical Chinese page, whatever language the interface is in.
+    const indexed = async (view) => {
+      assert.doesNotMatch(await page.title(), /[ぁ-んァ-ヶ]/u, `${view}: the title is not the Japanese one`);
+      assert.doesNotMatch(await page.locator('meta[name="description"]').getAttribute("content"), /[ぁ-んァ-ヶ]/u, `${view}: neither is the description`);
+      assert.deepEqual(await page.locator('a[href*="lang="]').evaluateAll((links) => links.map((link) => link.getAttribute("href"))), [], `${view}: links lead to the canonical addresses`);
+      assert.doesNotMatch(page.url(), /lang=/, `${view}: the address stays canonical`);
+    };
+    await indexed("chooser");
     await journey.capture(page, "chooser-ja-390");
+    await page.getByRole("link", { name: `配置マップを開く：${events[0].name}`, exact: true }).click();
+    await page.locator("[data-slot-code]").first().waitFor();
+    assert.equal(await page.evaluate(() => document.documentElement.lang), "ja", "the map is still in the reader's language");
+    await indexed("map");
+    await page.goto(new URL(`/?event=${events[0].id}&view=browse`, page.url()).href);
+    await page.getByRole("textbox", { name: "作品・ジャンル・サークルを検索" }).waitFor();
+    await indexed("browse");
     await page.close();
   }
 
