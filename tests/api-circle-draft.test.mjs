@@ -8,7 +8,6 @@ import { ADMIN, startApi } from "./support/api.mjs";
 // stored for the circle until the claim is approved; the approval publishes it.
 // The tests run in order and share the circles' state.
 const api = await startApi("api-circle-draft");
-const apiFetch = globalThis.fetch;
 after(() => api.close());
 const { published } = api;
 
@@ -154,26 +153,7 @@ test("deleting the account erases what was written for a claim that was refused"
   assert.doesNotMatch(JSON.stringify(kept), /只有我看得到/);
 });
 
-test("a claim that verifies itself with a code publishes too", async () => {
-  const claimId = await claim(stranger, SOUTH);
-  assert.equal((await save(stranger, SOUTH, { saleInfo: "驗證碼認領" })).status, 200);
-  const code = "sample-23456789BC";
-  const { sha256Hex } = await api.load("/app/portal-crypto.ts");
-  await api.database.prepare("UPDATE circle_claims SET target_url = 'https://circle.example/', challenge_token_hash = ?, challenge_expires_at = ? WHERE id = ?")
-    .bind(await sha256Hex(code), Date.now() + 60_000, claimId).run();
-  globalThis.fetch = async (input, init) => String(input).startsWith("https://circle.example/") ? new Response(`<p>${code}</p>`) : apiFetch(input, init);
-  const leftover = `events/sample/circles/${SOUTH}/${"a".repeat(64)}.png`;
-  await api.thumbnails.put(leftover, "previous owner's");
-  const verified = await api.call("POST", `/api/claims/${claimId}/challenge`, { cookie: stranger, body: {} });
-  globalThis.fetch = apiFetch;
-  assert.deepEqual(await verified.json(), { verified: true });
-  assert.equal((await published(SOUTH)).saleInfo, "驗證碼認領");
-  assert.equal(await api.thumbnails.head(leftover), null);
-});
-
 test("content published from a claim that was refused once leaves no copy behind when it is deleted", async () => {
-  const current = await api.database.prepare("SELECT id FROM circle_claims WHERE event_id = 'sample' AND circle_id = ? AND status = 'verified'").bind(SOUTH).first("id");
-  await decide(current, "revoke");
   const member = await api.signIn("member@example.test");
   const refused = await claim(member, SOUTH);
   assert.equal((await save(member, SOUTH, { saleInfo: "補件兩次的內容" })).status, 200);

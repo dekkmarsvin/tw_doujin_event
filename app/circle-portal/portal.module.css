@@ -328,19 +328,6 @@
 }
 .matchList b { display: block; font-size: 14px; }
 
-.challenge {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-top: 12px;
-  padding: 10px 12px;
-  border: 1px solid var(--coral);
-  border-radius: 9px;
-  background: #fff;
-}
-.challenge span { font-size: 12px; font-weight: 800; letter-spacing: .08em; color: var(--muted); }
-.challenge code { font-family: "Geist Mono", ui-monospace, monospace; font-size: 14px; font-weight: 700; letter-spacing: .06em; user-select: all; }
-
 /* Turnstile renders its own iframe: 300×65, or 150×140 where the form is
    narrower than 300px (`turnstile-widget.tsx` picks, and marks `data-size`).
    Reserving that height keeps the submit button from jumping down once the

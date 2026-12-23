@@ -18,7 +18,6 @@ export type CircleLookup = {
   name: string;
   nameKey: string;
   sourceRow: number | null;
-  links: { provider: string; url: string }[];
 };
 
 type PortalConfig = {
@@ -66,8 +65,6 @@ export type PortalDependencies = {
   mailRecipientAllowed?: (email: string) => boolean;
   lookupCircle: (circleId: string, eventId?: string) => Promise<CircleLookup | null>;
   searchCircles: (query: string, limit: number, eventId?: string) => Promise<CircleLookup[]>;
-  /** Returns page text, or null when the host cannot be read from a Worker. */
-  fetchEvidence: (url: string) => Promise<string | null>;
   /**
    * Turnstile siteverify. Fails closed: an unreachable verifier is a `false`,
    * not a pass, so an outage stops sign-ins instead of opening the mailer.

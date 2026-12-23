@@ -21,13 +21,11 @@
 |---|---|---|
 | `LOGIN_TOKEN_TTL_MS` | 15 分鐘 | 登入連結多久失效 |
 | `SESSION_TTL_MS` | 7 天 | session 與 cookie `Max-Age` |
-| `CHALLENGE_TTL_MS` | 24 小時 | 認領驗證碼多久失效 |
 | `LOGIN_LIMITS.perEmailPerHour` | 5 | 同一 email 每小時可索取的登入連結 |
 | `LOGIN_LIMITS.perIpPerHour` | 20 | 同一 IP 雜湊每小時可索取的登入連結 |
 | `claimsPerAccountPerDay` | 3 | 每帳號每日認領次數 |
 | `organizerInvitesPerEmailPerHour` | 3 | 同一收件匣每小時可收到的 Organizer 邀請；只計**他人寄來的**，與本人自助索取分開計數 |
 | `organizerInvitesPerActorPerHour` | 10 | 同一邀請人每小時可寄出的 Organizer 邀請 |
-| `challengeAttemptsPerClaim` | 10 | 單筆認領的驗證碼嘗試次數 |
 | 分享短網址（`db/planning-share-repository.ts`） | 30 | 同一 IP 雜湊每小時可建立的分享短網址；計數依據是 `planning_shares` 本身 |
 
 ## 保存期（現行常數）
@@ -112,10 +110,10 @@
 |---|---|
 | `account_id`、`event_id`、`circle_id` | 關聯鍵 |
 | `circle_name_key`、`circle_name_at_claim`、`source_row_at_claim` | 認領當時的稽核快照。[ADR-0010](../adr/0010-circle-identity-is-an-allocated-serial.md)／[ADR-0013](../adr/0013-drop-the-legacy-circle-id-compatibility-path.md) 後已不再是修復機制 |
-| `method`、`target_url`、`evidence_url`、`evidence_note` | **社團提供的證據**，含自由文字 |
+| `evidence_url`、`evidence_note` | **社團提供的證據**，含自由文字 |
 | `draft_fields_json` | 待審時先填的社團資料，不含圖片、不公開；通過時移入 `circle_overrides` 並清空 |
-| `challenge_token_hash`、`challenge_expires_at`、`challenge_attempts` | 驗證碼狀態，24 小時 |
-| `status`、`verified_at`、`reviewed_by`、`reviewed_at` | 審核結果；`reviewed_by` 是審核者（網站管理者或活動成員）的**明文 email**，該帳號刪除時塗銷 |
+| `status`、`method`、`verified_at`、`reviewed_by`、`reviewed_at` | 審核結果；`method` 是核准者身分（`admin`／`organizer`），舊列可能是已移除的 `email_domain`／`link_token`；`reviewed_by` 是審核者（網站管理者或活動成員）的**明文 email**，該帳號刪除時塗銷 |
+| `target_url`、`challenge_token_hash`、`challenge_expires_at`、`challenge_attempts` | 已移除的自動驗證留下的欄位，不再寫入新值，舊列可能有值 |
 
 **目的**：證明某帳號是某社團本人。 **保存期**：不設期限。 **到期處置**：審核中、已撤回與目前通過的認領隨帳號刪除，partial unique index 的擁有者名額同步釋放；已婉拒或已撤銷的認領保留結果與審核者，`account_id` 改為每列不同的 `[shredded]:<id>`，佐證網址、說明、草稿與驗證碼清空，審核者裁決稽核中複製的佐證網址也一併移除。已轉移給別人的社團，現任內容與其代管圖片都不會因前任刪帳號而移除。
 
@@ -205,7 +203,7 @@
 目前寫入的 action，依主體分組：
 
 - 登入：`auth.link_requested`、`auth.session_created`、`auth.signed_out`
-- 認領：`claim.created`、`claim.auto_verified`、`claim.verify_conflict`、`claim.challenge_failed`、`claim.withdrawn`（社團自己撤回）、`claim.admin_approve`／`claim.admin_reject`／`claim.admin_revoke`、`claim.organizer_approve`／`claim.organizer_reject`／`claim.organizer_revoke`
+- 認領：`claim.created`、`claim.withdrawn`（社團自己撤回）、`claim.admin_approve`／`claim.admin_reject`／`claim.admin_revoke`、`claim.organizer_approve`／`claim.organizer_reject`／`claim.organizer_revoke`
 - 社團自填內容：`override.updated`、`override.retention`、`override.post_event_visibility`、`override.takendown`、`override.organizer_takendown`、`override.deleted`（社團自助刪除，留下是哪個帳號做的、不留內容）、`override.purged`（到期清除，`actor_role` 為 `system`，`detail_json` 只有 `eventId`）
 - 管理者名冊與網站設定：`admin.added`、`admin.removed`、`site_settings.updated`
 - 帳號：`account.disabled`、`account.deleted`（刪除完成後只留下已塗銷紀錄）
@@ -258,8 +256,6 @@ pepper 是固定值，不輪替。`login_tokens` 的值在建立滿 24 小時後
 | **Cloudflare Turnstile**（`challenges.cloudflare.com`） | 瀏覽器載入 widget；伺服器 siteverify 送 token 與**原始 IP** | 每次索取登入連結（[ADR-0016](../adr/0016-human-verification-guards-the-mailer.md)） |
 | **Cloudflare**（Pages／Workers／D1／R2） | 平台本身，承載全部上述資料、代管縮圖、活動資料與私人地圖底圖 | 全時 |
 | **Cloudflare Access** | preview 的維護者身分與 CI service token | 存取 `*.tw-catalog.pages.dev` preview deployment 時；production 正式網域不使用（[ADR-0029](../adr/0029-public-production-gated-preview.md)） |
-
-認領證據抓取（`fetchEvidence()`）由 Worker 主動連向社團自己登錄的 URL，**對該主機揭露的是本站，不是使用者**。
 
 本站程式碼唯一載入的第三方腳本是 Turnstile，只在 `/circle*` 與 `/organizer*`——`public/_headers` 為這兩個路徑各自覆寫 CSP。另外，正式網域的每個 HTML 回應都由 Cloudflare zone 的 Web Analytics 自動注入 beacon（不在本 repo），因此三份 CSP 的 `script-src` 都放行 `https://static.cloudflareinsights.com`；beacon 回報到本網域的 `/cdn-cgi/rum`。設定理由見 `public/_headers` 開頭的註解與[部署 runbook](../runbooks/deployment.md)。
 

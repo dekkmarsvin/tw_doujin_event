@@ -143,7 +143,7 @@ export function createOrganizer(dependencies: PortalDependencies, auth: Auth, ad
     const claims = await repository.listPendingEventClaims(access.eventId);
     return json({ pendingClaimCount: claims[0]?.pending_count ?? 0, claims: claims.map(claim => ({
       id: claim.id, eventId: claim.event_id, circleId: claim.circle_id, circleName: claim.circle_name_at_claim,
-      evidenceUrl: claim.evidence_url, evidenceNote: claim.evidence_note, targetUrl: claim.target_url,
+      evidenceUrl: claim.evidence_url, evidenceNote: claim.evidence_note,
       createdAt: claim.created_at, circleClaimed: !!claim.circle_claimed,
     })), organizer: { applications: 0, submissions: 0 } });
   }

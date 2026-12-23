@@ -94,7 +94,7 @@ export function createAdmin({ repository, lookupCircle, searchCircles, projectCi
       claims: claims.map((claim) => ({
         id: claim.id, circleId: claim.circle_id, circleName: claim.circle_name_at_claim,
         evidenceUrl: claim.evidence_url, evidenceNote: claim.evidence_note,
-        targetUrl: claim.target_url, createdAt: claim.created_at,
+        createdAt: claim.created_at,
       })),
     });
   }
@@ -127,7 +127,7 @@ export function createAdmin({ repository, lookupCircle, searchCircles, projectCi
       claimCounts: claimCounts.map((row) => ({ eventId: row.event_id, pending: row.pending })),
       claims: claims.map((claim) => ({
         id: claim.id, eventId: claim.event_id, circleId: claim.circle_id, circleName: claim.circle_name_at_claim,
-        evidenceUrl: claim.evidence_url, evidenceNote: claim.evidence_note, targetUrl: claim.target_url,
+        evidenceUrl: claim.evidence_url, evidenceNote: claim.evidence_note,
         createdAt: claim.created_at, circleClaimed: !!claim.circle_claimed,
       })),
       organizer: { applications: queue.applications, submissions: queue.submissions },

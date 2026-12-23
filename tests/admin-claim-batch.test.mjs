@@ -10,7 +10,7 @@ after(() => vite.close());
 
 const claim = (id, eventId, circleId, circleClaimed = false) => ({
   id, eventId, circleId, circleName: `社團 ${circleId}`, circleClaimed,
-  evidenceUrl: null, evidenceNote: null, targetUrl: null, createdAt: 0,
+  evidenceUrl: null, evidenceNote: null, createdAt: 0,
 });
 
 const queue = [

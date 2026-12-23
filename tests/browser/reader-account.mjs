@@ -95,8 +95,8 @@ try {
     const page = await journey.mapPage({ routes: signedInBefore(account(asked, {
       session: { email: "circle@example.test", isAdmin: false, hasOrganizerAccess: false, expiresAt: now + 7 * day },
       claims: [
-        { id: "claim-1", circleId: "c-900001", circleName: "北風畫室", status: "verified", method: null, targetUrl: null, evidenceUrl: null, createdAt: now },
-        { id: "claim-2", circleId: "c-900002", circleName: "南星工房", status: "rejected", method: null, targetUrl: null, evidenceUrl: null, createdAt: now },
+        { id: "claim-1", circleId: "c-900001", circleName: "北風畫室", status: "verified", method: null, evidenceUrl: null, createdAt: now },
+        { id: "claim-2", circleId: "c-900002", circleName: "南星工房", status: "rejected", method: null, evidenceUrl: null, createdAt: now },
       ],
     })) });
     // A claim that needs more evidence is the reader's to act on.

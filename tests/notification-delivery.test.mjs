@@ -29,9 +29,9 @@ const deliver = (sendMail = async mail => { sent.push(mail); return `provider-${
   deliverNotifications({ repository: repo, origin: "https://map.kotoban.top", now: () => now, sendMail });
 const items = async (where = "1") => (await db.prepare(`SELECT * FROM account_notification_items WHERE ${where} ORDER BY occurred_at, id`).all()).results;
 async function claim(id = "claim", status = "verified") {
-  return repo.createClaim({ id, accountId: owner, eventId: "sample", circleId: id, circleNameKey: "same-name", circleNameAtClaim: "同名社團",
-    sourceRowAtClaim: null, status, method: status === "verified" ? "email_domain" : null, targetUrl: null,
-    challengeTokenHash: null, challengeExpiresAt: null, evidenceUrl: null, evidenceNote: null, now });
+  await repo.createClaim({ id, accountId: owner, eventId: "sample", circleId: id, circleNameKey: "same-name", circleNameAtClaim: "同名社團",
+    sourceRowAtClaim: null, evidenceUrl: null, evidenceNote: null, now });
+  if (status === "verified") await repo.markClaimVerified(id, "admin", now, ADMIN);
 }
 function preferences(method = "GET", body) {
   return new Request("https://map.kotoban.top/api/account/notification-preferences", {
@@ -53,7 +53,7 @@ beforeEach(async () => {
   await repo.createSession(owner, now, now + 365 * 86400000, owner);
   cookie = `${SESSION_COOKIE}=${owner}.${await hmacSign("secret", owner)}`;
   handlers = createAuth({ repository: repo, sendMail: async () => {}, lookupCircle: async () => null,
-    searchCircles: async () => [], fetchEvidence: async () => null, verifyHuman: async () => true, turnstileSitekey: () => "test", projectCircle: async () => null,
+    searchCircles: async () => [], verifyHuman: async () => true, turnstileSitekey: () => "test", projectCircle: async () => null,
     config: { eventId: "sample", origin: "https://map.kotoban.top", sessionSecret: "secret", hashPepper: "pepper", adminEmails: [],
       dataUpdatedAt: "2026-09-01T00:00:00Z", eventEndsAt: "2027-12-31T00:00:00Z", now: () => now } }).routes;
 });
@@ -104,16 +104,16 @@ test("the site switches stop new notices; a notice no longer true is not sent", 
 test("a failed send is retried later, a permanent refusal is not, and nothing is retried past 48 hours", async () => {
   await claim("temporary");
   await deliver(async () => { throw new Error("private provider body"); });
-  assert.equal((await items())[0].state, "pending");
+  assert.equal((await items("kind = 'claim.approved'"))[0].state, "pending");
   await deliver(); assert.equal(sent.length, 0, "not before the retry delay");
   now += 10 * 60_000; await deliver(); assert.equal(sent.length, 1);
   await claim("permanent");
   await deliver(async () => { throw new MailDeliveryError("mailgun_400"); });
-  assert.equal((await items("source_id = 'permanent'"))[0].state, "failed");
+  assert.equal((await items("source_id = 'permanent' AND kind = 'claim.approved'"))[0].state, "failed");
   await claim("expired");
   await deliver(async () => { throw new Error("down"); });
   now += 48 * 3_600_000; await deliver();
-  assert.equal((await items("source_id = 'expired'"))[0].state, "failed");
+  assert.equal((await items("source_id = 'expired' AND kind = 'claim.approved'"))[0].state, "failed");
   assert.equal(sent.length, 1);
 });
 

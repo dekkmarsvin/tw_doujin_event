@@ -53,8 +53,7 @@ try {
   await avatar.click();
   await journey.capture(circle, "portal-signed-in");
 
-  // 2. Finding and claiming the circle. The fixture circle carries no links to
-  //    verify against, so this is the manual-review path an admin has to answer.
+  // 2. Finding and claiming the circle, which an admin then has to answer.
   await circle.getByRole("button", { name: "送出認領", exact: true }).waitFor();
   assert.equal(await circle.locator('#portal-search').inputValue(), CIRCLE_NAME, "the exact reader circle is already selected");
   await circle.getByRole("textbox", { name: "社團公開頁面網址", exact: true }).fill(CIRCLE_PAGE);
