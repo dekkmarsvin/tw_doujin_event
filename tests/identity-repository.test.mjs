@@ -88,8 +88,6 @@ test("the database refuses a second owner for the same circle", async () => {
   const claim = (id, accountId) => repository.createClaim({
     id, accountId, eventId: "ff47", circleId: "ff47-contested",
     circleNameKey: "contested", circleNameAtClaim: "Contested", sourceRowAtClaim: 5,
-    status: "pending", method: null, targetUrl: null,
-    challengeTokenHash: null, challengeExpiresAt: null,
     evidenceUrl: null, evidenceNote: null, now: NOW,
   });
 
@@ -112,17 +110,20 @@ test("revoking an owner frees the circle for a new claim", async () => {
   assert.equal(await repository.ownsCircle(rival, "ff47", "ff47-contested"), true);
 });
 
+const approvedClaim = async (input) => {
+  await repository.createClaim(input);
+  assert.equal(await repository.markClaimVerified(input.id, "admin", input.now, "admin@example.com"), true);
+};
+
 /**
  * Content only ever reaches a row through an owner, so a fixture that publishes
  * without one is not a shorter version of reality — it is a different one.
  */
 const verifiedOwner = async (circleId, label) => {
   const accountId = await repository.upsertAccount(`${label}@example.com`, NOW);
-  await repository.createClaim({
+  await approvedClaim({
     id: `claim-${label}`, accountId, eventId: "ff47", circleId,
     circleNameKey: label, circleNameAtClaim: label, sourceRowAtClaim: 1,
-    status: "verified", method: "admin", targetUrl: null,
-    challengeTokenHash: null, challengeExpiresAt: null,
     evidenceUrl: null, evidenceNote: null, now: NOW,
   });
   return accountId;
@@ -130,28 +131,24 @@ const verifiedOwner = async (circleId, label) => {
 
 test("a pending claim can be withdrawn and resubmitted", async () => {
   const accountId = await repository.upsertAccount("resubmit@example.com", NOW);
-  const submit = (id, status, now) => repository.createClaim({
+  const submit = (id, now) => repository.createClaim({
     id, accountId, eventId: "ff47", circleId: "ff47-resubmit",
     circleNameKey: "resubmit", circleNameAtClaim: "Resubmit", sourceRowAtClaim: 3,
-    status, method: null, targetUrl: null, challengeTokenHash: `hash-${id}`,
-    challengeExpiresAt: now + 1_000, evidenceUrl: null, evidenceNote: null, now,
+    evidenceUrl: null, evidenceNote: null, now,
   });
 
-  const first = await submit("claim-resubmit-1", "pending", NOW);
+  const first = await submit("claim-resubmit-1", NOW);
   assert.equal(first, "claim-resubmit-1");
-  assert.equal(await submit("claim-resubmit-2", "pending", NOW + 1_000), null,
+  assert.equal(await submit("claim-resubmit-2", NOW + 1_000), null,
     "a pending claim must not be silently replaced by a second submission");
 
   assert.equal(await repository.withdrawClaim("claim-resubmit-1", accountId), true);
-  const withdrawn = await repository.getClaim("claim-resubmit-1");
-  assert.equal(withdrawn.status, "withdrawn");
-  assert.equal(withdrawn.challenge_token_hash, null, "the old code must not stay verifiable");
+  assert.equal((await repository.getClaim("claim-resubmit-1")).status, "withdrawn");
 
   // The row is reused, so the id — and every audit entry pointing at it — holds.
-  assert.equal(await submit("claim-resubmit-3", "pending", NOW + 2_000), "claim-resubmit-1");
+  assert.equal(await submit("claim-resubmit-3", NOW + 2_000), "claim-resubmit-1");
   const reused = await repository.getClaim("claim-resubmit-1");
   assert.equal(reused.status, "pending");
-  assert.equal(reused.challenge_token_hash, "hash-claim-resubmit-3");
   assert.equal(reused.created_at, NOW + 2_000, "a resubmission counts against the daily window as a fresh claim");
 
   assert.equal(await repository.withdrawClaim("claim-resubmit-1", "someone-else"), false);
@@ -189,9 +186,8 @@ test("a rebuild that read the rows before a takedown cannot bring the content ba
   const now = NOW + 3_000;
   const rebuild = (from) => from.rebuildOverridesDoc("race", "2026-08-13T00:00:00.000Z", now, "during");
   const accountId = await repository.upsertAccount("race@example.com", now);
-  await repository.createClaim({ id: "claim-race", accountId, eventId: "race", circleId: "c-race", circleNameKey: "race", circleNameAtClaim: "Race",
-    sourceRowAtClaim: null, status: "verified", method: "admin", targetUrl: null, challengeTokenHash: null, challengeExpiresAt: null,
-    evidenceUrl: null, evidenceNote: null, now });
+  await approvedClaim({ id: "claim-race", accountId, eventId: "race", circleId: "c-race", circleNameKey: "race", circleNameAtClaim: "Race",
+    sourceRowAtClaim: null, evidenceUrl: null, evidenceNote: null, now });
   await repository.putOverride({ accountId, eventId: "race", circleId: "c-race", fieldsJson: JSON.stringify({ saleInfo: "待撤下" }), updatedBy: accountId, now });
   assert.match((await rebuild(repository)).json, /待撤下/);
 
@@ -254,8 +250,7 @@ test("revoking the claim withdraws that circle's content from the published docu
   await repository.createClaim({
     id: "claim-rightful", accountId: rightful, eventId: "ff47", circleId: "ff47-revoked",
     circleNameKey: "revoked", circleNameAtClaim: "Revoked", sourceRowAtClaim: 1,
-    status: "pending", method: null, targetUrl: null, challengeTokenHash: null,
-    challengeExpiresAt: null, evidenceUrl: null, evidenceNote: null, now: NOW + 3_000,
+    evidenceUrl: null, evidenceNote: null, now: NOW + 3_000,
   });
   assert.equal(await repository.markClaimVerified("claim-rightful", "admin", NOW + 4_000, "admin@example.com"), true);
   assert.ok((await published()).includes("ff47-revoked"), "the new owner's circle publishes through the normal path");
@@ -317,11 +312,10 @@ test("account deletion releases claims, removes owned overlays and shreds person
   const accountId = await repository.upsertAccount(email, NOW);
   await repository.createSession(accountId, NOW, NOW + 100_000, "delete-account-session");
   await repository.createLoginToken({ tokenHash: "delete-account-token", email, now: NOW, expiresAt: NOW + 100_000, ipHash: "ip-delete" });
-  await repository.createClaim({
+  await approvedClaim({
     id: "delete-account-claim", accountId, eventId: "ff47", circleId: "ff47-delete-account",
     circleNameKey: "delete", circleNameAtClaim: "Delete", sourceRowAtClaim: 1,
-    status: "verified", method: "admin", targetUrl: "https://personal.example/", challengeTokenHash: null,
-    challengeExpiresAt: null, evidenceUrl: "https://personal.example/evidence", evidenceNote: "personal note", now: NOW,
+    evidenceUrl: "https://personal.example/evidence", evidenceNote: "personal note", now: NOW,
   });
   await repository.putOverride({
     eventId: "ff47", circleId: "ff47-delete-account", fieldsJson: JSON.stringify({ saleInfo: "personal content" }),
@@ -372,11 +366,10 @@ test("account deletion releases claims, removes owned overlays and shreds person
   assert.equal((await database.prepare(`SELECT COUNT(*) AS total FROM audit_log WHERE action = 'account.deleted' AND shredded_at IS NOT NULL`).first()).total, 1);
 
   const successor = await repository.upsertAccount("successor@example.com", NOW + 6_000);
-  await repository.createClaim({
+  await approvedClaim({
     id: "successor-claim", accountId: successor, eventId: "ff47", circleId: "ff47-delete-account",
     circleNameKey: "delete", circleNameAtClaim: "Delete", sourceRowAtClaim: 1,
-    status: "verified", method: "admin", targetUrl: null, challengeTokenHash: null,
-    challengeExpiresAt: null, evidenceUrl: null, evidenceNote: null, now: NOW + 6_000,
+    evidenceUrl: null, evidenceNote: null, now: NOW + 6_000,
   });
   assert.equal(await repository.ownsCircle(successor, "ff47", "ff47-delete-account"), true, "deletion must release the one-owner slot");
 });
@@ -385,11 +378,10 @@ test("a deletion tombstone blocks in-flight circle writes and strips late audit 
   const email = "delete-race@example.com";
   const accountId = await repository.upsertAccount(email, NOW);
   await repository.createSession(accountId, NOW, NOW + 100_000, "delete-race-session");
-  await repository.createClaim({
+  await approvedClaim({
     id: "delete-race-owner", accountId, eventId: "ff47", circleId: "ff47-delete-race",
     circleNameKey: "race", circleNameAtClaim: "Race", sourceRowAtClaim: 1,
-    status: "verified", method: "admin", targetUrl: null, challengeTokenHash: null,
-    challengeExpiresAt: null, evidenceUrl: null, evidenceNote: null, now: NOW,
+    evidenceUrl: null, evidenceNote: null, now: NOW,
   });
 
   assert.equal(await repository.beginAccountDeletion({
@@ -402,8 +394,7 @@ test("a deletion tombstone blocks in-flight circle writes and strips late audit 
   assert.equal(await repository.createClaim({
     id: "delete-race-late-claim", accountId, eventId: "ff47", circleId: "ff47-delete-race-late",
     circleNameKey: "late", circleNameAtClaim: "Late", sourceRowAtClaim: 2,
-    status: "pending", method: null, targetUrl: null, challengeTokenHash: null,
-    challengeExpiresAt: null, evidenceUrl: null, evidenceNote: null, now: NOW + 2,
+    evidenceUrl: null, evidenceNote: null, now: NOW + 2,
   }), null);
   assert.equal(await repository.putOverride({
     accountId, eventId: "ff47", circleId: "ff47-delete-race",

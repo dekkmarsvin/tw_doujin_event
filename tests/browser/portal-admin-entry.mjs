@@ -12,8 +12,8 @@ const hourly = { reader: { status: "unavailable", source: "活動資料", reason
 async function open(role, entry = "/admin", pendingService = false, viewport, eventOverview = false) {
   const requests = [];
   const pending = [
-    { id: "claim-one", eventId: "sample", circleId: "c-900001", circleName: "待審測試社", evidenceUrl: null, evidenceNote: "本人申請", targetUrl: null, createdAt: now, circleClaimed: false },
-    { id: "claim-two", eventId: "sample-two", circleId: "c-900003", circleName: "第二場待審社", evidenceUrl: "https://example.test/circle", evidenceNote: null, targetUrl: null, createdAt: now, circleClaimed: false },
+    { id: "claim-one", eventId: "sample", circleId: "c-900001", circleName: "待審測試社", evidenceUrl: null, evidenceNote: "本人申請", createdAt: now, circleClaimed: false },
+    { id: "claim-two", eventId: "sample-two", circleId: "c-900003", circleName: "第二場待審社", evidenceUrl: "https://example.test/circle", evidenceNote: null, createdAt: now, circleClaimed: false },
   ];
   let admins = [{ email: "admin@example.test", addedBy: "bootstrap", addedAt: now }];
   let siteSettings = { organizerApplicationMode: "closed", organizerAllowedEmails: [], accountNotificationsEnabled: false,

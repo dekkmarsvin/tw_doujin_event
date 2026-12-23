@@ -65,7 +65,6 @@
 | GET | `/api/claims` | 登入 | `listMyClaims` | 保留 |
 | POST | `/api/claims` | 登入 | `createClaim` | 保留。每日次數上限 |
 | DELETE | `/api/claims/:claimId` | 登入（本人） | `withdrawClaim` | 保留 |
-| POST | `/api/claims/:claimId/challenge` | 登入（本人） | `runChallenge` | 保留 |
 | GET／PUT | `/api/circle/:circleId/overrides` | 社團擁有者，或待審認領的本人 | `readMyOverride`、`saveOverride` | 保留。待審時只讀寫自己的草稿，不公開、不收圖片，PUT 回應帶 `pending: true` |
 | DELETE | `/api/circle/:circleId/overrides` | 社團擁有者 | `deleteMyOverride` | 保留 |
 | POST | `/api/circle/:circleId/preview` | 社團擁有者，或待審認領的本人 | `previewOverride` | 保留。不寫入 |

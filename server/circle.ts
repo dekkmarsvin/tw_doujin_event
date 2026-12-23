@@ -1,33 +1,27 @@
 import type { ApiErrorCode } from "../app/i18n/api-error";
 import { circleOverrideFieldsProblem, circleRetentionExpiresAt, isRetentionChoice, type CircleOverrideFields } from "../app/circle-overrides";
 import { getEventDefinition } from "../app/event-catalog";
-import { randomChallengeCode, sha256Hex } from "../app/portal-crypto";
 import type { OverridesPhase } from "../db/identity-repository";
 import { DYNAMIC_OVERLAY_CACHE_POLICY } from "../app/catalog-publication";
 import { json, readJson } from "./http";
 import {
-  catalogKeyOf, catalogKeysOf, catalogObjectPrefix, circleObjectPrefix, clearReplacedPictures, deleteObjectKeys, hostedCatalogImage, hostedThumbnailFields, prepareHostedCatalogImage, prepareHostedThumbnail,
+  catalogKeyOf, catalogKeysOf, catalogObjectPrefix, circleObjectPrefix, deleteObjectKeys, hostedCatalogImage, hostedThumbnailFields, prepareHostedCatalogImage, prepareHostedThumbnail,
 } from "../app/hosted-thumbnails";
 import type { Auth } from "./auth";
 import type { PortalDependencies } from "../app/circle-portal-handlers";
 import { createEventScope } from "./event-scope";
 
 /**
- * Circle module (#546 phase 5): claims and their challenge, catalog search,
+ * Circle module (#546 phase 5): claims, catalog search,
  * the circle's own content (fields, thumbnail, sale-sheet pages, post-event
  * visibility) and the public overlay readers load.
  */
 
 const errorCode = (code: ApiErrorCode) => code;
-const CHALLENGE_TTL_MS = 24 * 60 * 60 * 1000;
 
 const LIMITS = {
   claimsPerAccountPerDay: 3,
-  challengeAttemptsPerClaim: 10,
 };
-
-/** Hosts a Worker can actually fetch. The rest are bot-walled, so they go to review. */
-const FETCHABLE_EVIDENCE_PROVIDERS = new Set(["官方網站", "連結整合頁", "其他連結", "pixivFANBOX", "Fantia"]);
 
 const SEARCH_MIN_LENGTH = 2;
 export const SEARCH_LIMIT = 8;
@@ -43,9 +37,9 @@ export function hasCatalogImages(row: { fields_json: string } | null | undefined
 
 
 type CircleDependencies = Pick<PortalDependencies,
-  "repository" | "lookupCircle" | "searchCircles" | "fetchEvidence" | "projectCircle" | "thumbnailStore" | "config">;
+  "repository" | "lookupCircle" | "searchCircles" | "projectCircle" | "thumbnailStore" | "config">;
 
-export function createCircle({ repository, lookupCircle, searchCircles, fetchEvidence, projectCircle, thumbnailStore, config }: CircleDependencies, auth: Auth) {
+export function createCircle({ repository, lookupCircle, searchCircles, projectCircle, thumbnailStore, config }: CircleDependencies, auth: Auth) {
   const { clientIpHash, currentSession } = auth;
   const { dataUpdatedAt, eventEndsAt, currentPhase, eventScoped } = createEventScope(config);
 
@@ -68,7 +62,6 @@ export function createCircle({ repository, lookupCircle, searchCircles, fetchEvi
         circleName: claim.circle_name_at_claim,
         status: claim.status,
         method: claim.method,
-        targetUrl: claim.target_url,
         evidenceUrl: claim.evidence_url,
         createdAt: claim.created_at,
       })),
@@ -103,9 +96,6 @@ export function createCircle({ repository, lookupCircle, searchCircles, fetchEvi
       circles: matches.map((circle) => ({
         id: circle.id,
         name: circle.name,
-        // Only the links a Worker can verify are useful in the claim form.
-        links: circle.links.filter((link) => FETCHABLE_EVIDENCE_PROVIDERS.has(link.provider)),
-        linkCount: circle.links.length,
         ...(claimed === null ? {} : { claimed }),
       })),
     });
@@ -117,7 +107,6 @@ export function createCircle({ repository, lookupCircle, searchCircles, fetchEvi
 
     const body = await readJson(request);
     const circleId = typeof body?.circleId === "string" ? body.circleId : "";
-    const targetUrl = typeof body?.targetUrl === "string" ? body.targetUrl : null;
     const evidenceUrl = typeof body?.evidenceUrl === "string" ? body.evidenceUrl : null;
     const evidenceNote = typeof body?.evidenceNote === "string" ? body.evidenceNote.slice(0, 500) : null;
 
@@ -129,13 +118,12 @@ export function createCircle({ repository, lookupCircle, searchCircles, fetchEvi
     const existing = mine.find((claim) => claim.circle_id === circleId
       && (claim.status === "pending" || claim.status === "verified"));
     if (existing) {
-      // Naming the way out matters more than naming the problem: a claimant who
-      // lost their challenge lands here, and "you already submitted this" alone
-      // is what turned a lost code into a dead end (#141).
+      // Naming the way out matters more than naming the problem: "you already
+      // submitted this" alone leaves a claimant at a dead end (#141).
       return json({
         error: existing.status === "verified"
           ? "你已經通過這個社團的認領。"
-          : "你已經送出過這個社團的認領。若驗證碼遺失或過期，請先撤回這筆認領，再重新送出取得新的驗證碼。",
+          : "你已經送出過這個社團的認領。若要修改，請先撤回這筆認領，再重新送出。",
         code: errorCode(existing.status === "verified" ? "claim_already_verified" : "claim_already_pending"),
         claimId: existing.id,
         claimStatus: existing.status,
@@ -149,23 +137,6 @@ export function createCircle({ repository, lookupCircle, searchCircles, fetchEvi
       return json({ error: "此社團已有通過的認領。若這是你的社團，請聯絡管理者。", code: errorCode("circle_already_claimed") }, 409);
     }
 
-    // Tier 0: the account's own domain already appears as this circle's site.
-    const emailHost = current.email.split("@")[1] ?? "";
-    const domainMatch = circle.links.some((link) => {
-      if (link.provider !== "官方網站") return false;
-      try {
-        return new URL(link.url).hostname.replace(/^www\./, "") === emailHost;
-      } catch {
-        return false;
-      }
-    });
-
-    // Only a URL already recorded for this circle may be challenged, and only
-    // when its host is one a Worker can actually read.
-    const recorded = targetUrl ? circle.links.find((link) => link.url === targetUrl) : undefined;
-    const challengeable = !!recorded && FETCHABLE_EVIDENCE_PROVIDERS.has(recorded.provider);
-    const challenge = challengeable ? randomChallengeCode(config.eventId) : null;
-
     // A resubmission after a withdrawal reuses the withdrawn row, so the id in
     // force is whatever the repository reports, not necessarily this one.
     const id = crypto.randomUUID();
@@ -177,11 +148,6 @@ export function createCircle({ repository, lookupCircle, searchCircles, fetchEvi
       circleNameKey: circle.nameKey,
       circleNameAtClaim: circle.name,
       sourceRowAtClaim: circle.sourceRow,
-      status: domainMatch ? "verified" : "pending",
-      method: domainMatch ? "email_domain" : null,
-      targetUrl: challengeable ? targetUrl : null,
-      challengeTokenHash: challenge ? await sha256Hex(challenge) : null,
-      challengeExpiresAt: challenge ? now + CHALLENGE_TTL_MS : null,
       evidenceUrl,
       evidenceNote,
       now,
@@ -189,20 +155,14 @@ export function createCircle({ repository, lookupCircle, searchCircles, fetchEvi
     if (!claimId) return json({ error: "此帳號正在刪除，無法建立認領。", code: errorCode("account_deleting"), params: { action: "create_claim" } }, 409);
     await repository.writeAudit({
       at: now, actorAccountId: current.accountId, actorRole: "circle",
-      action: domainMatch ? "claim.auto_verified" : "claim.created",
-      subjectType: "claim", subjectId: claimId,
-      detail: { circleId, circleName: circle.name, method: domainMatch ? "email_domain" : null, evidenceUrl },
+      action: "claim.created", subjectType: "claim", subjectId: claimId,
+      detail: { circleId, circleName: circle.name, evidenceUrl },
       ipHash: await clientIpHash(request),
     });
 
-    return json({ id: claimId, status: domainMatch ? "verified" : "pending", challenge, targetUrl: challengeable ? targetUrl : null }, 201);
+    return json({ id: claimId, status: "pending" }, 201);
   }
 
-  /**
-   * The claimant's own way out of a lost or expired challenge. Withdrawing then
-   * resubmitting issues a new code, which is why no admin has to be involved in
-   * the ordinary case and why no plaintext challenge is kept anywhere.
-   */
   /**
    * A claim id is global; the request's authority is not. Every claim-addressed
    * route therefore checks the row's own event, not just who owns it: without
@@ -214,6 +174,7 @@ export function createCircle({ repository, lookupCircle, searchCircles, fetchEvi
     return !!claim && claim.event_id === config.eventId;
   }
 
+  /** The claimant's own way to correct a submission: withdraw it, then submit again. */
   async function withdrawClaim(request: Request, claimId: string) {
     const current = await currentSession(request);
     if (!current) return json({ error: "尚未登入。", code: errorCode("unauthenticated") }, 401);
@@ -236,56 +197,9 @@ export function createCircle({ repository, lookupCircle, searchCircles, fetchEvi
     return json({ ok: true });
   }
 
-  async function runChallenge(request: Request, claimId: string) {
-    const current = await currentSession(request);
-    if (!current) return json({ error: "尚未登入。", code: errorCode("unauthenticated") }, 401);
-
-    const claim = await repository.getClaim(claimId);
-    if (!claimInScope(claim) || claim.account_id !== current.accountId) return json({ error: "找不到這筆認領。", code: errorCode("claim_not_found") }, 404);
-    if (claim.status !== "pending") return json({ error: "這筆認領已經處理過了。", code: errorCode("claim_already_decided") }, 409);
-    if (!claim.challenge_token_hash || !claim.target_url) return json({ error: "這筆認領需要人工審核。", code: errorCode("claim_requires_manual_review") }, 409);
-
-    const now = config.now();
-    if (claim.challenge_expires_at !== null && claim.challenge_expires_at < now) {
-      return json({ error: "驗證碼已過期。請撤回這筆認領後重新送出，即可取得新的驗證碼。", code: errorCode("claim_challenge_expired") }, 410);
-    }
-    if (claim.challenge_attempts >= LIMITS.challengeAttemptsPerClaim) {
-      return json({ error: "驗證次數已達上限，請改用人工審核。", code: errorCode("claim_challenge_attempts_exhausted") }, 429);
-    }
-    if (!await repository.recordChallengeAttempt(claim.id)) {
-      return json({ error: "此帳號正在刪除，無法繼續驗證。", code: errorCode("account_deleting"), params: { action: "verify_claim" } }, 409);
-    }
-
-    const body = await fetchEvidence(claim.target_url);
-    const matched = !!body && await sha256Hex(extractChallenge(body) ?? "") === claim.challenge_token_hash;
-    if (!matched) {
-      await repository.writeAudit({ at: now, actorAccountId: current.accountId, actorRole: "circle", action: "claim.challenge_failed", subjectType: "claim", subjectId: claim.id, detail: { targetUrl: claim.target_url } });
-      return json({ verified: false, error: "在該頁面找不到驗證碼，請確認已公開發布後再試。" }, 200);
-    }
-
-    const picturesBefore = thumbnailStore ? await thumbnailStore.list(circleObjectPrefix(config.eventId, claim.circle_id)) : [];
-    const verified = await repository.markClaimVerified(claim.id, "link_token", now, null);
-    await repository.writeAudit({
-      at: now, actorAccountId: current.accountId, actorRole: "circle",
-      action: verified ? "claim.auto_verified" : "claim.verify_conflict",
-      subjectType: "claim", subjectId: claim.id,
-      detail: { targetUrl: claim.target_url, evidenceBodyHash: await sha256Hex(body) },
-    });
-    if (verified) {
-      await repository.rebuildOverridesDoc(config.eventId, await dataUpdatedAt(), now, await currentPhase());
-      await clearReplacedPictures(thumbnailStore, picturesBefore, await repository.getOverride(config.eventId, claim.circle_id));
-    }
-    return json(verified ? { verified: true } : { verified: false, error: "此社團已有通過的認領。", code: errorCode("circle_already_claimed") }, verified ? 200 : 409);
-  }
-
   /** `null` for an event this build does not know: the bounded string rule then applies. */
   function eventCategories() {
     return getEventDefinition(config.eventId)?.circleCategories ?? null;
-  }
-
-  function extractChallenge(body: string) {
-    const eventPrefix = config.eventId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    return body.match(new RegExp(`${eventPrefix}-[23456789BCDFGHJKLMNPQRSTVWXYZ]{10}`))?.[0] ?? null;
   }
 
   /**
@@ -700,7 +614,6 @@ export function createCircle({ repository, lookupCircle, searchCircles, fetchEvi
       listClaims: eventScoped(listClaims, true),
       createClaim: eventScoped(createClaim, true),
       withdrawClaim: eventScoped(withdrawClaim, true),
-      runChallenge: eventScoped(runChallenge, true),
       searchCatalog: eventScoped(searchCatalog, true),
       getMyOverride: eventScoped(getMyOverride, true),
       putOverride: eventScoped(putOverride, true),

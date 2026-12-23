@@ -152,10 +152,9 @@ async function writeOverride(circleId, { choice, expiresAt }) {
   await repository.createClaim({
     id: `claim-${circleId}`, accountId, eventId: "ff47", circleId,
     circleNameKey: circleId, circleNameAtClaim: circleId, sourceRowAtClaim: 1,
-    status: "verified", method: "admin", targetUrl: null,
-    challengeTokenHash: null, challengeExpiresAt: null,
     evidenceUrl: null, evidenceNote: null, now: NOW - DAY,
   });
+  await repository.markClaimVerified(`claim-${circleId}`, "admin", NOW - DAY, "admin@example.com");
   await repository.putOverride({
     eventId: "ff47", circleId, fieldsJson: JSON.stringify({ saleInfo: `${circleId} 的販售資訊` }),
     updatedBy: accountId, now: NOW - DAY,

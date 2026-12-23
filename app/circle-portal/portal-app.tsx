@@ -9,7 +9,7 @@ import { useLocale, useDocumentLanguage } from "../i18n/locale-context";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   createClaim, deleteMyAccount, deleteMyOverride, listMyClaims, readMyOverride,
-  previewOverride, readSession, readClaimCircle, setPostEventVisibility, runChallenge, saveOverride, searchCircles, signOut, uploadThumbnail, verifyLoginToken, withdrawClaim,
+  previewOverride, readSession, readClaimCircle, setPostEventVisibility, saveOverride, searchCircles, signOut, uploadThumbnail, verifyLoginToken, withdrawClaim,
   setPortalEventId,
   type CircleMatch, type ClaimSummary, type PortalSession,
 } from "../circle-editor-client";
@@ -514,28 +514,18 @@ function ClaimList({ claims, session, onChanged }: { claims: ClaimSummary[]; ses
         <span className={styles[`claim_${claim.status}`]}>{
           t({ pending: "審核中", verified: "已通過", rejected: "已婉拒", revoked: "已撤銷", withdrawn: "已撤回" }[claim.status])
         }</span>
-        {claim.status === "pending" && claim.targetUrl && <button type="button" onClick={() => {
-          setStatus({ kind: "busy", message: "驗證中…" });
-          void runChallenge(claim.id)
-            .then((result) => {
-              setStatus({ kind: result.verified ? "ok" : "error", message: result.verified ? "驗證通過。" : result.error ?? "尚未找到驗證碼。" });
-              onChanged();
-            })
-            .catch((error: unknown) => setStatus({ kind: "error", message: errorMessage(error) }));
-        }}>{t("重新驗證")}</button>}
         {claim.status === "pending" && <button type="button" className={styles.secondaryButton} onClick={() => {
           setStatus({ kind: "busy", message: "撤回中…" });
           void withdrawClaim(claim.id)
             .then(() => {
-              setStatus({ kind: "ok", message: "已撤回。可以重新送出這個社團的認領，並取得新的驗證碼。" });
+              setStatus({ kind: "ok", message: "已撤回。可以重新送出這個社團的認領。" });
               onChanged();
             })
             .catch((error: unknown) => setStatus({ kind: "error", message: errorMessage(error) }));
         }}>{t("撤回")}</button>}
       </li>)}
     </ul>
-    {/* Only manual review waits on the maintainers; a code claim verifies itself. */}
-    {session.claimReviewNotice && claims.some((claim) => claim.status === "pending" && !claim.targetUrl) && <p className={styles.notice}>
+    {session.claimReviewNotice && claims.some((claim) => claim.status === "pending") && <p className={styles.notice}>
       {session.claimReviewNotice}{session.contactUrl && <> <ContactLink url={session.contactUrl} /></>}
     </p>}
     {status.kind !== "idle" && <p className={status.kind === "error" ? styles.error : styles.notice}>{portalNotice(status.message, locale)}</p>}
@@ -574,7 +564,6 @@ function ClaimDestination({ circleId, claims, ready, failed, canSwitchEvent, onC
   const { locale } = useLocale();
   const [result, setResult] = useState<{ circle: CircleMatch | null; error?: PortalNotice } | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const [created, setCreated] = useState<Awaited<ReturnType<typeof createClaim>> | null>(null);
   const claim = claims.find((item) => item.circleId === circleId && isEditable(item));
   useEffect(() => {
     if (!ready || claim) return;
@@ -583,19 +572,16 @@ function ClaimDestination({ circleId, claims, ready, failed, canSwitchEvent, onC
       .catch((error: unknown) => { if (active) setResult({ circle: null, error: errorMessage(error) }); });
     return () => { active = false; };
   }, [circleId, ready, claim, attempt]);
-  // A challenge is returned only once. Keep it above the form so the claims
-  // refresh can replace that form with the pending state without losing it.
-  const proof = created?.challenge && <><p>{t("請把驗證碼公開貼在驗證用連結頁面，再到「我的社團」按重新驗證。")}</p><p className={styles.challenge}><span>{t("驗證碼")}</span><code>{created.challenge}</code></p></>;
-  if (failed) return <section className={styles.card}>{proof}<p role="status">{t("無法讀取認領資料。")}</p><button type="button" onClick={onChanged}>{t("重新讀取")}</button></section>;
+  if (failed) return <section className={styles.card}><p role="status">{t("無法讀取認領資料。")}</p><button type="button" onClick={onChanged}>{t("重新讀取")}</button></section>;
   if (!ready) return <p className={styles.notice} role="status">{t("正在讀取社團…")}</p>;
   if (claim) return <section className={styles.card}><h2>{claim.circleName}</h2>{claim.status === "verified"
     ? <a className={styles.backLink} href={`#circle-editor-${claim.circleId}`}>{t("管理社團資料")}</a>
-    : <>{created?.id === claim.id && proof ? proof : <p>{t("審核中，進度見「我的社團」。")}</p>}<a className={styles.backLink} href={`#circle-editor-${claim.circleId}`}>{t("先填寫社團資料")}</a></>}</section>;
+    : <><p>{t("審核中，進度見「我的社團」。")}</p><a className={styles.backLink} href={`#circle-editor-${claim.circleId}`}>{t("先填寫社團資料")}</a></>}</section>;
   if (!result) return <p className={styles.notice} role="status">{t("正在讀取社團…")}</p>;
   if (result.error) return <section className={styles.card}><p className={styles.error} role="status">{portalNotice(result.error, locale)}</p><button type="button" onClick={() => { setResult(null); setAttempt((value) => value + 1); }}>{t("重新讀取")}</button></section>;
   // Same words as the refusal `createClaim` would give after the form was filled in.
   if (result.circle?.claimed) return <section className={styles.card}><h2>{result.circle.name}</h2><p>{t("此社團已有通過的認領。若這是你的社團，請聯絡管理者。")}</p></section>;
-  return <>{!result.circle && <p className={styles.notice}>{t("在這個活動找不到指定社團，請重新搜尋。")}</p>}<ClaimForm key={result.circle?.id ?? "search"} initialCircle={result.circle} canSwitchEvent={canSwitchEvent} firstClaim={claims.length === 0} onCreated={(answer) => { setCreated(answer); onChanged(); }} /></>;
+  return <>{!result.circle && <p className={styles.notice}>{t("在這個活動找不到指定社團，請重新搜尋。")}</p>}<ClaimForm key={result.circle?.id ?? "search"} initialCircle={result.circle} canSwitchEvent={canSwitchEvent} firstClaim={claims.length === 0} onCreated={onChanged} /></>;
 }
 
 /**
@@ -617,7 +603,7 @@ function FirstClaimSteps() {
 }
 
 function ClaimForm({ onCreated, canSwitchEvent, initialCircle = null, firstClaim = false }: {
-  onCreated: (answer: Awaited<ReturnType<typeof createClaim>>) => void;
+  onCreated: () => void;
   /** Whether the header offers another event to look for the circle in. */
   canSwitchEvent: boolean;
   initialCircle?: CircleMatch | null;
@@ -628,9 +614,7 @@ function ClaimForm({ onCreated, canSwitchEvent, initialCircle = null, firstClaim
   const { locale } = useLocale();
   const [query, setQuery] = useState(initialCircle?.name ?? "");
   const [selected, setSelected] = useState<CircleMatch | null>(initialCircle);
-  const [targetUrl, setTargetUrl] = useState("");
   const [evidenceUrl, setEvidenceUrl] = useState("");
-  const [challenge, setChallenge] = useState<string | null>(null);
   const [status, setStatus] = useState<Status>(IDLE);
 
   const search = useCircleSearch(selected ? "" : query);
@@ -641,7 +625,7 @@ function ClaimForm({ onCreated, canSwitchEvent, initialCircle = null, firstClaim
     <p>{t("搜尋你的社團並附上社團的公開頁面。送出後就能填寫資料，管理者確認後公開。")}</p>
 
     <label htmlFor="portal-search">{t("社團名稱")}</label>
-    <input id="portal-search" value={query} onChange={(event) => { setQuery(event.target.value); setSelected(null); setTargetUrl(""); }} placeholder={t("輸入至少 2 個字")} />
+    <input id="portal-search" value={query} onChange={(event) => { setQuery(event.target.value); setSelected(null); }} placeholder={t("輸入至少 2 個字")} />
     {search && search.circles.length > 0 && <ul className={styles.matchList}>
       {search.circles.map((match) => <li key={match.id}>
         <button type="button" onClick={() => { setSelected(match); setQuery(match.name); }}><b>{match.name}</b></button>
@@ -656,36 +640,19 @@ function ClaimForm({ onCreated, canSwitchEvent, initialCircle = null, firstClaim
     {selected && <form className={styles.claimForm} onSubmit={(event) => {
       event.preventDefault();
       setStatus({ kind: "busy", message: "送出中…" });
-      void createClaim({ circleId: selected.id, ...(targetUrl ? { targetUrl } : { evidenceUrl }) })
-        .then((result) => {
-          setChallenge(result.challenge);
-          setStatus({
-            kind: "ok",
-            message: result.status === "verified" ? "已自動通過驗證。"
-              : result.challenge ? "已建立認領。請把下方驗證碼公開貼在該連結頁面，再回到「我的社團」按重新驗證。"
-                : "已送出，等待管理者人工核對。你可以先填寫社團資料。",
-          });
-          onCreated(result);
+      void createClaim({ circleId: selected.id, evidenceUrl })
+        .then(() => {
+          setStatus({ kind: "ok", message: "已送出，等待管理者人工核對。你可以先填寫社團資料。" });
+          onCreated();
         })
         .catch((error: unknown) => setStatus({ kind: "error", message: errorMessage(error) }));
     }}>
-      {selected.links.length > 0 && <>
-        <label htmlFor="portal-target">{t("驗證用連結（選填）")}</label>
-        <select id="portal-target" value={targetUrl} onChange={(event) => setTargetUrl(event.target.value)}>
-          <option value="">{t("不使用自動驗證，改由人工審核")}</option>
-          {selected.links.map((link) => <option key={link.url} value={link.url}>{link.provider}：{link.url}</option>)}
-        </select>
-      </>}
-      {/* Manual review never issues a code: the reviewer reads this page (#142). */}
-      {!targetUrl && <>
-        <label htmlFor="portal-evidence">{t("社團公開頁面網址")}</label>
-        <input id="portal-evidence" type="url" required aria-describedby="portal-evidence-hint" value={evidenceUrl} onChange={(event) => setEvidenceUrl(event.target.value)} placeholder="https://" />
-        <small id="portal-evidence-hint">{t("社團的 X、Facebook、噗浪或網站都可以。管理者會用它確認你與社團的關係。")}</small>
-      </>}
+      <label htmlFor="portal-evidence">{t("社團公開頁面網址")}</label>
+      <input id="portal-evidence" type="url" required aria-describedby="portal-evidence-hint" value={evidenceUrl} onChange={(event) => setEvidenceUrl(event.target.value)} placeholder="https://" />
+      <small id="portal-evidence-hint">{t("社團的 X、Facebook、噗浪或網站都可以。管理者會用它確認你與社團的關係。")}</small>
       <button type="submit" disabled={status.kind === "busy"}>{t("送出認領")}</button>
     </form>}
 
-    {challenge && <p className={styles.challenge}><span>{t("驗證碼")}</span><code>{challenge}</code></p>}
     {status.kind !== "idle" && status.kind !== "busy" && <p className={status.kind === "error" ? styles.error : styles.notice}>{portalNotice(status.message, locale)}</p>}
   </section>;
 }

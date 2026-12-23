@@ -11,9 +11,8 @@ const journey = await start("portal-claim-form");
 const BEFORE_EVENTS = Date.parse("2026-08-20T00:00:00Z");
 const AFTER_SAMPLE = Date.parse("2026-09-10T00:00:00Z");
 const PAGE_URL = "https://www.plurk.com/northwind";
-const RECORDED = { provider: "X", url: "https://x.com/northwind" };
 
-async function open({ now = BEFORE_EVENTS, event = "sample", locale = "zh-Hant", links = [], searchStatus = 200 } = {}) {
+async function open({ now = BEFORE_EVENTS, event = "sample", locale = "zh-Hant", searchStatus = 200 } = {}) {
   const claims = [];
   const page = await journey.page({ url: `${base}/circle?event=${event}&lang=${locale}`, viewport: { width: 375, height: 812 }, routes: async (page) => {
     await page.clock.install({ time: now });
@@ -27,11 +26,11 @@ async function open({ now = BEFORE_EVENTS, event = "sample", locale = "zh-Hant",
       else if (url.pathname === "/api/circle/search") {
         status = searchStatus;
         const found = "北風畫室".includes(url.searchParams.get("q") ?? "") && scope === "sample";
-        body = status === 200 ? { circles: found ? [{ id: "c-900001", name: "北風畫室", links, linkCount: links.length }] : [] } : { error: "社團資料暫時無法讀取。" };
+        body = status === 200 ? { circles: found ? [{ id: "c-900001", name: "北風畫室" }] : [] } : { error: "社團資料暫時無法讀取。" };
       } else if (url.pathname === "/api/claims" && route.request().method() === "POST") {
         claims.push(route.request().postDataJSON());
         status = 201;
-        body = { id: "claim-1", status: "pending", challenge: null, targetUrl: null };
+        body = { id: "claim-1", status: "pending" };
       } else if (url.pathname === "/api/claims") body = { claims: [], eventId: scope };
       await route.fulfill({ status, json: body });
     });
@@ -85,8 +84,7 @@ try {
     await page.close();
   }
 
-  // One required field, and nothing about automatic verification while the
-  // circle has no recorded link to verify against.
+  // One required field: the page a reviewer checks.
   for (const [locale, text] of Object.entries({
     "zh-Hant": { field: "社團公開頁面網址", submit: "送出認領" },
     en: { field: "Circle's public page URL", submit: "Submit claim" },
@@ -98,7 +96,6 @@ try {
     await page.getByRole("button", { name: "北風畫室", exact: true }).click();
     const field = page.getByRole("textbox", { name: text.field, exact: true });
     await field.waitFor();
-    assert.equal(await page.locator("#portal-target").count(), 0);
     assert.equal(await page.locator("#portal-note").count(), 0);
     await page.getByRole("button", { name: text.submit, exact: true }).click();
     assert.equal(await field.evaluate((input) => input === document.activeElement), true, "an empty submission leads to the missing address");
@@ -114,20 +111,6 @@ try {
     await page.close();
   }
 
-  // With a recorded link the circle can verify itself, and then owes no other page.
-  {
-    const { page, claims } = await open({ links: [RECORDED] });
-    await page.locator("#portal-search").fill("北風");
-    await page.clock.runFor(300);
-    await page.getByRole("button", { name: "北風畫室", exact: true }).click();
-    await page.getByRole("textbox", { name: "社團公開頁面網址", exact: true }).waitFor();
-    await page.getByLabel("驗證用連結（選填）", { exact: true }).selectOption(RECORDED.url);
-    assert.equal(await page.getByRole("textbox", { name: "社團公開頁面網址", exact: true }).count(), 0);
-    await page.getByRole("button", { name: "送出認領", exact: true }).click();
-    await page.waitForFunction(() => document.querySelector("[class*=notice]"));
-    assert.deepEqual(claims, [{ circleId: "c-900001", targetUrl: RECORDED.url }]);
-    await page.close();
-  }
   await journey.finish();
 } catch (error) {
   await journey.abort(error);

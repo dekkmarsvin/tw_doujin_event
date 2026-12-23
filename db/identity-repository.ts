@@ -28,7 +28,8 @@ import { createSiteSettingsRepository, seedSiteSettings } from "./site-settings-
 export type OverridesPhase = "during" | "after";
 /** `withdrawn` is the claimant's own doing; reviewers reject, only admins revoke. */
 type ClaimStatus = "pending" | "verified" | "rejected" | "revoked" | "withdrawn";
-export type ClaimMethod = "email_domain" | "link_token" | "admin" | "organizer";
+/** Who approved a claim. */
+export type ClaimMethod = "admin" | "organizer";
 type OrganizerClaimAuthority = { candidateId: string; accountId: string };
 export type MapDraftStatus = "draft" | "submitted" | "changes_requested" | "approved" | "rejected" | "exported" | "withdrawn";
 /** An event member (#546). Stored as `owner`: every member has the full role,
@@ -62,11 +63,8 @@ type ClaimRow = {
   circle_id: string;
   circle_name_at_claim: string;
   status: ClaimStatus;
-  method: ClaimMethod | null;
-  target_url: string | null;
-  challenge_token_hash: string | null;
-  challenge_expires_at: number | null;
-  challenge_attempts: number;
+  /** Rows from before reviews were the only way still say `email_domain` or `link_token`. */
+  method: string | null;
   evidence_url: string | null;
   evidence_note: string | null;
   created_at: number;
@@ -635,11 +633,10 @@ export function createIdentityRepository(database: D1Database, options: { bootst
     return result.results.map((row) => row.object_key);
   }
 
+  /** Always pending: only `markClaimVerified` makes an owner. */
   async function createClaim(input: {
     id: string; accountId: string; eventId: string; circleId: string;
     circleNameKey: string; circleNameAtClaim: string; sourceRowAtClaim: number | null;
-    status: ClaimStatus; method: ClaimMethod | null; targetUrl: string | null;
-    challengeTokenHash: string | null; challengeExpiresAt: number | null;
     evidenceUrl: string | null; evidenceNote: string | null; now: number;
   }) {
     await ensureTables();
@@ -650,9 +647,8 @@ export function createIdentityRepository(database: D1Database, options: { bootst
     const results = await database.batch([database.prepare(
       `INSERT INTO circle_claims (
          id, account_id, event_id, circle_id, circle_name_key, circle_name_at_claim, source_row_at_claim,
-         status, method, target_url, challenge_token_hash, challenge_expires_at,
-         evidence_url, evidence_note, created_at, verified_at, notification_submission_id, draft_fields_json
-       ) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, (
+         status, evidence_url, evidence_note, created_at, notification_submission_id, draft_fields_json
+       ) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, 'pending', ?8, ?9, ?10, ?11, (
            SELECT draft_fields_json FROM circle_claims WHERE account_id = ?2 AND event_id = ?3 AND circle_id = ?4 AND status = 'rejected'
            ORDER BY created_at DESC, rowid DESC LIMIT 1)
          FROM accounts WHERE id = ?2 AND disabled_at IS NULL AND deletion_started_at IS NULL
@@ -660,24 +656,17 @@ export function createIdentityRepository(database: D1Database, options: { bootst
          circle_name_key = excluded.circle_name_key,
          circle_name_at_claim = excluded.circle_name_at_claim,
          source_row_at_claim = excluded.source_row_at_claim,
-         status = excluded.status, method = excluded.method, target_url = excluded.target_url,
-         challenge_token_hash = excluded.challenge_token_hash,
-         challenge_expires_at = excluded.challenge_expires_at,
-         challenge_attempts = 0,
+         status = excluded.status, method = NULL,
          evidence_url = excluded.evidence_url, evidence_note = excluded.evidence_note,
-         created_at = excluded.created_at, verified_at = excluded.verified_at,
+         created_at = excluded.created_at, verified_at = NULL,
          reviewed_by = NULL, reviewed_at = NULL, notification_submission_id = excluded.notification_submission_id
        WHERE circle_claims.status = 'withdrawn'
        RETURNING id`,
     ).bind(
       input.id, input.accountId, input.eventId, input.circleId, input.circleNameKey,
-      input.circleNameAtClaim, input.sourceRowAtClaim, input.status, input.method, input.targetUrl,
-      input.challengeTokenHash, input.challengeExpiresAt, input.evidenceUrl, input.evidenceNote,
-      input.now, input.status === "verified" ? input.now : null,
-      notificationSubmissionId,
+      input.circleNameAtClaim, input.sourceRowAtClaim, input.evidenceUrl, input.evidenceNote,
+      input.now, notificationSubmissionId,
     ), enqueueReviewNotification(database, "claim", notificationSubmissionId, input.now),
-      ...notify({ kind: "claim.approved", occurrence: `${notificationSubmissionId}:approved`, now: input.now },
-        `${claimNotificationSource} WHERE c.notification_submission_id = ?1 AND c.status = 'verified'`, [notificationSubmissionId]),
       database.prepare(`UPDATE circle_claims SET draft_fields_json = NULL
         WHERE account_id = ?1 AND event_id = ?2 AND circle_id = ?3 AND status = 'rejected'
           AND EXISTS (SELECT 1 FROM circle_claims c WHERE c.notification_submission_id = ?4)`)
@@ -694,16 +683,14 @@ export function createIdentityRepository(database: D1Database, options: { bootst
   }
 
   /**
-   * Withdrawing is the claimant's own escape from a lost or expired challenge.
    * Only a pending claim, and only the account that made it: an owner cannot
    * drop their own verified claim this way, and nobody can touch a decision an
-   * admin already made. Clearing the hash is what makes the old code dead — the
-   * plaintext was never stored, so this is the only thing left to invalidate.
+   * admin already made.
    */
   async function withdrawClaim(id: string, accountId: string) {
     await ensureTables();
     const result = await database.prepare(
-      `UPDATE circle_claims SET status = 'withdrawn', challenge_token_hash = NULL, challenge_expires_at = NULL
+      `UPDATE circle_claims SET status = 'withdrawn'
        WHERE id = ?1 AND account_id = ?2 AND status = 'pending'`,
     ).bind(id, accountId).run();
     return result.meta.changes === 1;
@@ -911,12 +898,12 @@ export function createIdentityRepository(database: D1Database, options: { bootst
   }
 
   /**
-   * Verification races the partial unique index; a loser is reported, not crashed.
+   * Approval races the partial unique index; a loser is reported, not crashed.
    *
    * The claim's draft becomes the circle's content in the same batch, replacing
    * whatever a previous owner left. The caller rebuilds the public document.
    */
-  async function markClaimVerified(id: string, method: ClaimMethod, now: number, reviewedBy: string | null, authority?: OrganizerClaimAuthority) {
+  async function markClaimVerified(id: string, method: ClaimMethod, now: number, reviewedBy: string, authority?: OrganizerClaimAuthority) {
     await ensureTables();
     try {
       const [result] = await database.batch([database.prepare(
@@ -965,18 +952,6 @@ export function createIdentityRepository(database: D1Database, options: { bootst
     return result.meta.changes === 1;
   }
 
-  async function recordChallengeAttempt(id: string) {
-    await ensureTables();
-    const result = await database.prepare(
-      `UPDATE circle_claims SET challenge_attempts = challenge_attempts + 1
-       WHERE id = ?1 AND EXISTS (
-         SELECT 1 FROM accounts a WHERE a.id = circle_claims.account_id
-           AND a.disabled_at IS NULL AND a.deletion_started_at IS NULL
-       )`,
-    ).bind(id).run();
-    return result.meta.changes === 1;
-  }
-
   async function getOverride(eventId: string, circleId: string) {
     await ensureTables();
     return database.prepare(`SELECT * FROM circle_overrides WHERE event_id = ?1 AND circle_id = ?2`)
@@ -992,7 +967,7 @@ export function createIdentityRepository(database: D1Database, options: { bootst
       FROM circle_claims c LEFT JOIN accounts a ON a.id = c.account_id
       WHERE c.event_id = ?1 AND c.circle_id = ?2 ORDER BY c.created_at DESC, c.id DESC`)
       .bind(eventId, circleId).all<{
-        id: string; status: ClaimStatus; method: ClaimMethod | null; created_at: number; verified_at: number | null;
+        id: string; status: ClaimStatus; method: string | null; created_at: number; verified_at: number | null;
         reviewed_at: number | null; reviewed_by: string | null; account_id: string | null; account_email: string | null;
         disabled_at: number | null; deletion_started_at: number | null;
       }>();
@@ -2511,7 +2486,7 @@ export function createIdentityRepository(database: D1Database, options: { bootst
     listSoleOwnerOrganizerCandidates,
     listHostedThumbnailKeysForAccount, listHostedThumbnailKeys, 
     createClaim, getClaim, withdrawClaim, listClaimsForAccount, listAccountClaimsForAdmin, searchClaimAccountsForAdmin, listClaimScopesForAccount, listRevokedUnownedScopesForAccount, listClaimsByStatus, listPendingEventClaims, listAdminReviewSummary, listPendingAdminClaims,
-    hasVerifiedClaim, verifiedClaimId, ownsCircle, getClaimDraft, saveClaimDraft, markClaimVerified, setClaimStatus, recordChallengeAttempt,
+    hasVerifiedClaim, verifiedClaimId, ownsCircle, getClaimDraft, saveClaimDraft, markClaimVerified, setClaimStatus,
     getOverride, listCircleClaimsForAdmin, listCircleModerationHistory,
     putOverride, deleteOverride, takedownOverride, listLiveOverrides, getPublicOverride, setPostEventHidden,
     rebuildOverridesDoc, getOverridesDoc, getEventNotice, writeEventNotice,

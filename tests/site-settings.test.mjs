@@ -31,7 +31,7 @@ beforeEach(async () => {
   await repo.createSession(member, now, now + 86400000, "member-session");
   memberCookie = `${SESSION_COOKIE}=member-session.${await hmacSign("secret", "member-session")}`;
   const dependencies = { repository: repo, sendMail: async () => {}, lookupCircle: async () => null, searchCircles: async () => [],
-    fetchEvidence: async () => null, verifyHuman: async () => true, turnstileSitekey: () => "test", projectCircle: async () => null,
+    verifyHuman: async () => true, turnstileSitekey: () => "test", projectCircle: async () => null,
     config: { eventId: "sample", origin, sessionSecret: "secret", hashPepper: "pepper", adminEmails: [], now: () => now,
       dataUpdatedAt: "2026-09-01T00:00:00Z", eventEndsAt: "2027-12-31T00:00:00Z", organizerPublicationMode: "r2" } };
   const auth = createAuth(dependencies);

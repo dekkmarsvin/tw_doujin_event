@@ -33,8 +33,6 @@ const routes: Route[] = [
   { method: "POST", path: "/api/claims", handle: (context) => circleFor(context).createClaim(context.request), circleErrors: true },
   { method: "DELETE", path: "/api/claims/:claimId", circleErrors: true,
     handle: (context, { claimId }) => circleFor(context).withdrawClaim(context.request, claimId) },
-  { method: "POST", path: "/api/claims/:claimId/challenge", circleErrors: true,
-    handle: (context, { claimId }) => circleFor(context).runChallenge(context.request, claimId) },
   { method: "GET", path: "/api/circle/search", handle: (context) => circleFor(context).searchCatalog(context.request), circleErrors: true },
   { method: "GET", path: "/api/circle/:circleId/overrides", circleErrors: true,
     handle: (context, { circleId }) => circleFor(context).getMyOverride(context.request, circleId) },

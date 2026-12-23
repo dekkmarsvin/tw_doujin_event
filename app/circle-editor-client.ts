@@ -41,7 +41,6 @@ export type ClaimSummary = {
   circleName: string;
   status: "pending" | "verified" | "rejected" | "revoked" | "withdrawn";
   method: string | null;
-  targetUrl: string | null;
   evidenceUrl: string | null;
   createdAt: number;
 };
@@ -52,7 +51,6 @@ export type PendingClaim = {
   circleName: string;
   evidenceUrl: string | null;
   evidenceNote: string | null;
-  targetUrl: string | null;
   createdAt: number;
 };
 
@@ -181,8 +179,6 @@ export function deleteMyAccount(email: string) {
 export type CircleMatch = {
   id: string;
   name: string;
-  links: { provider: string; url: string }[];
-  linkCount: number;
   /** Only on the exact entry lookup: someone already holds a verified claim. */
   claimed?: boolean;
 };
@@ -201,8 +197,8 @@ export function listMyClaims(eventId?: string) {
   return call<{ eventId: string; claims: ClaimSummary[] }>("/api/claims", undefined, eventId);
 }
 
-export function createClaim(input: { circleId: string; targetUrl?: string; evidenceUrl?: string; evidenceNote?: string }) {
-  return call<{ id: string; status: string; challenge: string | null; targetUrl: string | null }>("/api/claims", {
+export function createClaim(input: { circleId: string; evidenceUrl?: string; evidenceNote?: string }) {
+  return call<{ id: string; status: string }>("/api/claims", {
     method: "POST",
     body: JSON.stringify(input),
   });
@@ -210,10 +206,6 @@ export function createClaim(input: { circleId: string; targetUrl?: string; evide
 
 export function withdrawClaim(claimId: string) {
   return call<{ ok: true }>(`/api/claims/${encodeURIComponent(claimId)}`, { method: "DELETE" });
-}
-
-export function runChallenge(claimId: string) {
-  return call<{ verified: boolean; error?: string }>(`/api/claims/${encodeURIComponent(claimId)}/challenge`, { method: "POST", body: "{}" });
 }
 
 export function readMyOverride(circleId: string) {

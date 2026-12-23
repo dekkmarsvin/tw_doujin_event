@@ -55,7 +55,6 @@ async function catalog(env: PortalEnv, _request: Request, eventId: string) {
       name: circle.name,
       nameKey: normalizeCircleName(circle.name),
       sourceRow: null,
-      links: [],
     } satisfies CircleLookup]));
     return { payload, event, index };
   })().catch((error: unknown) => {
@@ -121,44 +120,6 @@ async function verifyTurnstile(env: PortalEnv, token: string, remoteIp: string |
     return typeof result === "object" && result !== null && (result as { success?: unknown }).success === true;
   } catch {
     return false;
-  }
-}
-
-
-/**
- * Read a claim-evidence page. Only ever called with a URL already recorded in
- * the catalog for that circle, and the caps here bound what a hostile host can
- * do to the Worker.
- */
-async function fetchEvidence(url: string): Promise<string | null> {
-  let target: URL;
-  try {
-    target = new URL(url);
-  } catch {
-    return null;
-  }
-  if (target.protocol !== "https:") return null;
-
-  try {
-    const response = await fetch(target.toString(), {
-      redirect: "manual",
-      signal: AbortSignal.timeout(8_000),
-      headers: { accept: "text/html,application/xhtml+xml" },
-    });
-    if (!response.ok || !response.body) return null;
-
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let text = "";
-    while (text.length < 512 * 1024) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      text += decoder.decode(value, { stream: true });
-    }
-    await reader.cancel().catch(() => undefined);
-    return text;
-  } catch {
-    return null;
   }
 }
 
@@ -379,7 +340,6 @@ function portalDependencies(context: { request: Request; env: PortalEnv }): Port
       }
       return matches;
     },
-    fetchEvidence,
     verifyHuman: (token, remoteIp) => verifyTurnstile(env, token, remoteIp),
     turnstileSitekey: () => requireSecret(env, "TURNSTILE_SITEKEY"),
     thumbnailStore,
