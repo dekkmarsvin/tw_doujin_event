@@ -197,5 +197,10 @@ export function organizerMapBackgroundObjectKey(input: { candidateId: string; dr
   for (const [label, value] of Object.entries(input)) {
     if (!/^[a-z0-9][a-z0-9-]*$/.test(value)) throw new Error(`${label} is invalid.`);
   }
-  return `organizer-map-backgrounds/${input.candidateId}/${input.draftId}`;
+  return `${organizerMapBackgroundPrefix(input.candidateId)}${input.draftId}`;
+}
+
+/** Every layout plan of one candidate. */
+export function organizerMapBackgroundPrefix(candidateId: string) {
+  return `organizer-map-backgrounds/${candidateId}/`;
 }

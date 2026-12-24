@@ -2271,6 +2271,45 @@ export function createIdentityRepository(database: D1Database, options: { bootst
       : { ok: false as const, reason: "status" as const };
   }
 
+  /**
+   * Deletes a draft that was never published, with everything prepared for it
+   * (a correction's draft goes the same way; the published version is another
+   * candidate). The audit row is written first and only while the draft may
+   * still be deleted, and every deletion is anchored to it, so a draft that was
+   * submitted or saved meanwhile stays whole. Venues and references created
+   * from it are shared directories and stay.
+   */
+  async function deleteOrganizerDraft(input: {
+    candidateId: string; actorAccountId: string; actorRole: string; expectedVersion: number; ipHash: string | null; now: number;
+  }) {
+    await ensureTables();
+    const token = crypto.randomUUID();
+    const deleted = "EXISTS (SELECT 1 FROM audit_log WHERE id = ?2)";
+    const results = await database.batch([
+      database.prepare(
+        `INSERT INTO audit_log (id, at, actor_account_id, actor_role, action, subject_type, subject_id, detail_json, ip_hash)
+         SELECT ?1, ?2, ?3, ?4, 'organizer_event.deleted', 'organizer_event', id,
+           json_object('version', current_version, 'eventId', event_id, 'operation', publication_operation), ?5
+         FROM organizer_event_candidates
+         WHERE id = ?6 AND current_version = ?7 AND status IN ('draft', 'changes_requested') AND published_version IS NULL
+           AND ${ownerOrAdmin("?3", "?6")}`,
+      ).bind(token, input.now, input.actorAccountId, input.actorRole, input.ipHash, input.candidateId, input.expectedVersion),
+      database.prepare(`DELETE FROM map_draft_revisions WHERE draft_id IN (SELECT id FROM map_drafts WHERE candidate_id = ?1) AND ${deleted}`)
+        .bind(input.candidateId, token),
+      // The application keeps its decision; only its link to the workspace goes.
+      database.prepare(`UPDATE organizer_applications SET candidate_id = NULL WHERE candidate_id = ?1 AND ${deleted}`)
+        .bind(input.candidateId, token),
+      ...[
+        "map_drafts", "organizer_import_rows", "organizer_import_sources", "organizer_submission_snapshots",
+        "organizer_event_reviews", "organizer_event_invitations", "organizer_event_grants", "organizer_event_revisions",
+        "organizer_workspace_preferences", "organizer_workspace_state", "organizer_amendment_changes", "organizer_amendments",
+        "account_notification_items",
+      ].map((table) => database.prepare(`DELETE FROM ${table} WHERE candidate_id = ?1 AND ${deleted}`).bind(input.candidateId, token)),
+      database.prepare(`DELETE FROM organizer_event_candidates WHERE id = ?1 AND ${deleted}`).bind(input.candidateId, token),
+    ]);
+    return results[0].meta.changes === 1;
+  }
+
   const adminActive = `EXISTS (SELECT 1 FROM accounts actor JOIN admins ON admins.email = actor.email
     WHERE actor.id = ?3 AND actor.disabled_at IS NULL AND actor.deletion_started_at IS NULL)`;
 
@@ -2500,7 +2539,7 @@ export function createIdentityRepository(database: D1Database, options: { bootst
     manageOrganizerOwner,
     listOrganizerMapDrafts, getOrganizerMapDraft, createOrganizerMapDraft, saveOrganizerMapDraft,
     getOrganizerImport, replaceOrganizerImport,
-    saveOrganizerCandidate, submitOrganizerCandidate, reviewOrganizerCandidate, claimOrganizerApproval, releaseOrganizerApproval, publishOrganizerCandidate,
+    saveOrganizerCandidate, deleteOrganizerDraft, submitOrganizerCandidate, reviewOrganizerCandidate, claimOrganizerApproval, releaseOrganizerApproval, publishOrganizerCandidate,
     storeOrganizerSubmissionSnapshot, getOrganizerSubmissionSnapshot,
     storePreviewMail, latestPreviewMail, clearPreviewData,
   };

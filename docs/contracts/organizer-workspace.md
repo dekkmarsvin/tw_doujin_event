@@ -110,6 +110,7 @@ draft → submitted → approved → published
 核准並發布在同一個請求內完成：先把送審版本標為 `approved`，寫入活動資料後再改為 published。`approved` 期間不能要求修改，發布暫時失敗或請求中斷時停在這裡，再次核准即重試。`publishing`、`failed` 只出現在舊流程留下的紀錄。修正候選另有 `abandoned`（已終止，公開內容不變）。
 
 - `draft` 與 `changes_requested` 可編輯；其餘狀態一律不可寫入。
+- **刪除草稿。** 活動成員與網站管理者可在活動列表刪除 `draft` 或 `changes_requested`、且從未發布的版本，確認後不可復原；其他狀態與過期的 `expectedVersion` 回 409。名單、地圖、配置圖、暫存活動圖片、送審內容、成員與邀請一併刪除，活動代碼可再使用。資料列刪除成功後才刪私人圖檔；圖檔刪除失敗只記錄 `organizer_draft.files_left`，由維護者清理。活動申請保留審核結果，只移除工作區連結；從草稿建立的場館與參照資料是共用目錄，保留。稽核留下 `organizer_event.deleted`。刪除修正草稿不影響公開中的版本，之後可重新開始修正。
 - 每一次寫入都要帶 `expectedVersion`，成功後 `current_version` 遞增並留下一筆 immutable revision。版本落後回 409 並指出目前版本，不靜默覆寫。
 - `eventId` 在 CREATE 的**首次送審時鎖定**，之後不得改成別的值；未送審前可以修改。它在 CREATE 候選之間唯一（partial unique index）；明確 AMEND 候選沿用來源 eventId 並在建立時鎖定，同事件最多一份尚未 published 的 AMEND。首次發布仍以 `event_id_collision` 拒絕同名 published event，不 silent overwrite 或自動轉換。兩條地圖管線仍靠 `candidate_id` 分離。
 

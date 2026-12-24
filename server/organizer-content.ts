@@ -1,7 +1,7 @@
 import { groupOrganizerCircles } from "../app/organizer-circle-groups.mjs";
 import { json, readJson } from "./http";
 import { deleteObjectKeys } from "../app/hosted-thumbnails";
-import { organizerMapBackgroundObjectKey, prepareMapImageFile, type PreparedMapImage } from "../app/map-contribution-files";
+import { organizerMapBackgroundObjectKey, organizerMapBackgroundPrefix, prepareMapImageFile, type PreparedMapImage } from "../app/map-contribution-files";
 import { parseMapContributionDraftContent, validateMapContributionDraft } from "../app/map-contribution-draft";
 import {
   describeEventImageBytes, eventImageKeyParts, eventImagePublicKey, organizerEventImageObjectKey, organizerEventImagePrefix, prepareEventImage, sameEventImage, type EventImage,
@@ -652,6 +652,15 @@ export function createOrganizerContent(dependencies: PortalDependencies, auth: A
     } catch { /* The next submission tries again. */ }
   }
 
+  /** Every private file kept for a candidate: its layout plans and staged
+   * pictures. Throws when the bucket cannot be cleared. */
+  async function deleteCandidateFiles(candidateId: string) {
+    if (!mapContributionStore?.list) return;
+    const keys = await Promise.all([organizerMapBackgroundPrefix(candidateId), organizerEventImagePrefix(candidateId)]
+      .map((prefix) => mapContributionStore.list!(prefix)));
+    await deleteObjectKeys(mapContributionStore, keys.flat());
+  }
+
   /** Approval makes the picture public before the publication that names it
    * starts. The key is the content hash, so a retried approval, or a
    * correction that keeps the published picture, finds it already there. */
@@ -776,7 +785,7 @@ export function createOrganizerContent(dependencies: PortalDependencies, auth: A
   }
 
   return {
-    readAmendment, validateOrganizerWorkspace, eventImageChangeProblem, pruneStagedEventImages, publishEventImage,
+    readAmendment, validateOrganizerWorkspace, eventImageChangeProblem, pruneStagedEventImages, publishEventImage, deleteCandidateFiles,
     routes: {
       listOrganizerVenues, createOrganizerVenue, createOrganizerVenueSpace, createOrganizerReferenceEntry,
       putOrganizerImport, listOrganizerMaps, getOrganizerMap, createOrganizerMap,

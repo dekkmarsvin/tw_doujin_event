@@ -109,6 +109,13 @@ export function readOrganizerEvent(candidateId: string) {
   return organizerCall<OrganizerEventDetail>(`/api/organizer/events/${encodeURIComponent(candidateId)}`);
 }
 
+/** Only a draft that was never published; everything prepared for it goes too. */
+export function deleteOrganizerDraft(candidateId: string, expectedVersion: number) {
+  return organizerCall<{ ok: true }>(`/api/organizer/events/${encodeURIComponent(candidateId)}`, {
+    method: "DELETE", body: JSON.stringify({ expectedVersion }),
+  });
+}
+
 export function searchOrganizerTakedownCircles(candidateId: string, query: string) {
   return organizerCall<{ circles: import("./circle-editor-client").TakedownCircle[] }>(`/api/organizer/events/${encodeURIComponent(candidateId)}/overrides?q=${encodeURIComponent(query)}`);
 }

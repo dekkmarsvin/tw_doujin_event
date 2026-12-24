@@ -73,7 +73,7 @@ export function createOrganizer(dependencies: PortalDependencies, auth: Auth, ad
   const access = createOrganizerAccess(dependencies, auth);
   const { organizerAccess, organizerAuditRole } = access;
   const content = createOrganizerContent(dependencies, auth, access);
-  const { validateOrganizerWorkspace, eventImageChangeProblem } = content;
+  const { validateOrganizerWorkspace, eventImageChangeProblem, deleteCandidateFiles } = content;
   const publication = createOrganizerPublication(dependencies, auth, admin, access, content);
 
   async function canApplyForEvent(email: string) {
@@ -508,6 +508,32 @@ export function createOrganizer(dependencies: PortalDependencies, auth: Auth, ad
     return json({ ok: true, candidateId, version: result.version });
   }
 
+  async function deleteOrganizerCandidate(request: Request, candidateId: string) {
+    const access = await organizerAccess(request, candidateId);
+    if (!access.ok) return access.response;
+    const expectedVersion = (await readJson(request))?.expectedVersion;
+    if (!Number.isSafeInteger(expectedVersion) || (expectedVersion as number) < 1) return json({ error: "版本資訊無效，請重新載入。" }, 400);
+    const candidate = await repository.getOrganizerCandidate(candidateId);
+    if (!candidate) return json({ error: "找不到活動。" }, 404);
+    if ((candidate.status !== "draft" && candidate.status !== "changes_requested") || candidate.published_version !== null) {
+      return json({ error: "只能刪除尚未送審或要求修改的草稿。" }, 409);
+    }
+    if (candidate.current_version !== expectedVersion) return json({ error: "草稿已被其他人更新，請重新載入。" }, 409);
+    const deleted = await repository.deleteOrganizerDraft({
+      candidateId, actorAccountId: access.current.accountId, actorRole: organizerAuditRole(access),
+      expectedVersion: expectedVersion as number, ipHash: await clientIpHash(request), now: config.now(),
+    });
+    if (!deleted) return json({ error: "草稿或權限已變更，請重新載入。" }, 409);
+    // Files go last: a draft a colleague submitted meanwhile is refused above
+    // and must keep its pictures. They are private and nothing reads them once
+    // the rows are gone, so a failure is logged for the maintainer to clear.
+    try { await deleteCandidateFiles(candidateId); }
+    catch (error) {
+      console.error(JSON.stringify({ event: "organizer_draft.files_left", candidateId, message: error instanceof Error ? error.message : String(error) }));
+    }
+    return json({ ok: true });
+  }
+
   async function updateOrganizerWorkspacePreference(request: Request, candidateId: string) {
     const access = await organizerAccess(request, candidateId);
     if (!access.ok) return access.response;
@@ -638,7 +664,7 @@ export function createOrganizer(dependencies: PortalDependencies, auth: Auth, ad
     // Authority comes from the candidate's own grant, checked in each handler.
     routes: {
       listEventApplications, submitEventApplication, reviewEventApplication, adminCreateOrganizerCandidate,
-      listOrganizerCandidates, getOrganizerCandidate, updateOrganizerCandidate, organizerListClaims,
+      listOrganizerCandidates, getOrganizerCandidate, updateOrganizerCandidate, deleteOrganizerCandidate, organizerListClaims,
       organizerDecideClaim, organizerSearchTakedownCircles, organizerTakedown, readOrganizerNotice,
       saveOrganizerNotice, clearOrganizerNotice, updateOrganizerWorkspacePreference, completeOrganizerWorkspaceOnboarding,
       manageOrganizerCollaborators,
