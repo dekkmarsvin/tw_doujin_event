@@ -83,7 +83,7 @@ export default function MapRecognitionPanel({ active, layout, authoring, backgro
   const candidates = useMemo((): Candidate[] => !report ? [] : [
     ...report.layout.rows.map((row, index) => row.label.startsWith("?")
       ? { choice: { kind: "row" as const, index }, title: `未配對區塊 ${row.label.slice(1)} · ${row.slots.length} 格`, detail: "採用後需重新編號。", rect: bounds(row.slots.map(slot => slot.rect)) }
-      : { choice: { kind: "row" as const, index }, title: `${row.label} 排 · ${row.slots.length} 攤`, detail: report.rows[index]?.numbering ?? "請核對編號方向", rect: bounds(row.slots.map(slot => slot.rect)) }),
+      : { choice: { kind: "row" as const, index }, title: `${row.label} 排 · ${row.slots.length} 攤`, detail: `${report.rows[index]?.nameRead ? "" : "圖上沒讀到排名，依格數推測 · "}${report.rows[index]?.numbering ?? "請核對編號方向"}`, rect: bounds(row.slots.map(slot => slot.rect)) }),
     ...report.layout.pillars.map((rect, index) => ({ choice: { kind: "pillar" as const, index }, title: `柱子 ${index + 1}`, detail: "核對位置與大小", rect })),
     ...report.layout.accessPoints.map((door, index) => ({ choice: { kind: "access" as const, index }, title: `出入口 ${index + 1}`, detail: "採用後請核對類型與方向", rect: { x: door.x - 10, y: door.y - 10, width: 20, height: 20 } })),
     ...report.layout.landmarks.map((area, index) => ({ choice: { kind: "landmark" as const, index }, title: `區域 ${index + 1}（待命名）`, detail: "採用後請填寫名稱與類型", rect: area.rect })),
@@ -223,7 +223,7 @@ export default function MapRecognitionPanel({ active, layout, authoring, backgro
       </details>
       {message && <p role="status">{message}</p>}
       {framing && <p>在下方配置圖拖曳框住第 {framing.line} 行（{segmentCodes(framing)}）的整段攤位，放開即完成。</p>}
-      {selecting && <p>在下方配置圖拖曳框選，或輸入原圖像素範圍。框選局部時，請在「辨識用攤位清單」只保留範圍內的攤位。</p>}
+      {selecting && <p>在下方配置圖拖曳框選，或輸入原圖像素範圍。圖上沒有排名時，請在「辨識用攤位清單」只保留範圍內的攤位。</p>}
       {source && selecting && <div className={styles.controls}>{(["x", "y", "width", "height"] as const).map((axis, index) => <label key={axis}>{["左側", "上緣", "寬度", "高度"][index]}<input type="number" min={index < 2 ? 0 : 1} value={(crop ?? { x: 0, y: 0, width: source.naturalWidth, height: source.naturalHeight })[axis]} onChange={event => {
         const next = { ...(crop ?? { x: 0, y: 0, width: source.naturalWidth, height: source.naturalHeight }), [axis]: Math.max(index < 2 ? 0 : 1, Math.round(Number(event.target.value))) };
         next.x = Math.min(next.x, source.naturalWidth - 1); next.y = Math.min(next.y, source.naturalHeight - 1);

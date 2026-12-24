@@ -52,6 +52,18 @@ function ruledPlan({ blankTopLeftOfA = false } = {}) {
   return image;
 }
 
+/** Row names as a plan prints them beside its blocks: 5×7 letters at 4×. */
+const LETTERS = {
+  A: ["01110", "10001", "10001", "11111", "10001", "10001", "10001"], B: ["11110", "10001", "10001", "11110", "10001", "10001", "11110"],
+  C: ["01111", "10000", "10000", "10000", "10000", "10000", "01111"], D: ["11110", "10001", "10001", "10001", "10001", "10001", "11110"],
+  E: ["11111", "10000", "10000", "11110", "10000", "10000", "11111"], F: ["11111", "10000", "10000", "11110", "10000", "10000", "10000"],
+};
+function letter(image, name, x, y, color = [0, 0, 0]) {
+  LETTERS[name].forEach((line, row) => [...line].forEach((bit, column) => { if (bit === "1") fill(image, x + column * 4, y + row * 4, 4, 4, color); }));
+}
+/** Stands in for the browser drawing a name with its own fonts. */
+const drawLetter = (name) => LETTERS[name] ? [{ width: 5, height: 7, data: Uint8Array.from(LETTERS[name].join(""), (bit) => bit === "1" ? 255 : 0) }] : [];
+
 const centreOf = (layout, code) => {
   const slot = layout.rows.flatMap((row) => row.slots).find((candidate) => candidate.code === code);
   return slot && { x: slot.rect.x + slot.rect.width / 2, y: slot.rect.y + slot.rect.height / 2 };
@@ -95,4 +107,4 @@ function encodePng({ width, height, data }, { cycleFilters = false } = {}) {
   return new Uint8Array(Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", header), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]));
 }
 
-export { canvas, fill, text, ruledPlan, centreOf, near, encodePng };
+export { ruledBlock, uTurn, letter, drawLetter, canvas, fill, text, ruledPlan, centreOf, near, encodePng };

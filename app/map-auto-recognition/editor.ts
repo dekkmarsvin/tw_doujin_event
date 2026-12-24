@@ -1,6 +1,7 @@
 import { validateEventMapLayout, type MapRect } from "../event-map";
-import { buildLayout, type LayoutReport } from "./build-layout";
+import { buildLayout, parseBoothList, type LayoutReport } from "./build-layout";
 import { recognizeBoothGrid } from "./recognize";
+import { readRowNames, type NameDrawer } from "./row-names";
 export const MAX_RECOGNITION_PIXELS = 7_000_000;
 export type RecognitionInput = {
   image: { width: number; height: number; data: Uint8Array };
@@ -12,11 +13,14 @@ export type RecognitionInput = {
 };
 
 /** Crop coordinates belong to the source image; the editor may use another
- * canvas size. Transform once, keeping its existing background and content. */
-export function recognizeEditorDraft(input: RecognitionInput): LayoutReport {
+ * canvas size. Transform once, keeping its existing background and content.
+ * Without `draw` nothing printed is read and rows go by booth count alone. */
+export function recognizeEditorDraft(input: RecognitionInput, draw?: NameDrawer): LayoutReport {
   const { image, sourceRect, sourceSize, targetSize } = input;
   if (image.width * image.height > MAX_RECOGNITION_PIXELS) throw new Error("辨識範圍超過 700 萬像素，請框選較小範圍。");
-  const report = buildLayout(recognizeBoothGrid(image), { template: input.template, boothList: input.boothList });
+  const grid = recognizeBoothGrid(image);
+  const names = draw && readRowNames(image, grid, parseBoothList(input.boothList).rows.map((row) => row.label), draw);
+  const report = buildLayout(grid, { template: input.template, boothList: input.boothList, names });
   const sx = targetSize.width / sourceSize.width, sy = targetSize.height / sourceSize.height;
   const point = (x: number, y: number) => ({ x: (sourceRect.x + x) * sx, y: (sourceRect.y + y) * sy });
   const rect = (value: MapRect): MapRect => ({ ...point(value.x, value.y), width: value.width * sx, height: value.height * sy });
