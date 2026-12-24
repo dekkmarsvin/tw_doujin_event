@@ -104,6 +104,7 @@
 | POST | `/api/admin/organizer/events` | 管理者 | 主辦 `createOrganizerEvent` | 保留 |
 | GET | `/api/organizer/events` | 登入 | 主辦 `listOrganizerEvents` | 保留 |
 | GET／PATCH | `/api/organizer/events/:candidateId` | 活動成員 | 主辦 `readOrganizerEvent`、`saveOrganizerEvent` | 修改：`OrganizerEventDetail` 的發布資訊簡化為「已核准並發布」的結果，移除 job 步驟與技術詳細資訊 |
+| DELETE | `…/:candidateId` | 活動成員 | 主辦 `deleteOrganizerDraft` | 新增：刪除從未發布的草稿，body `{ expectedVersion }` |
 | PATCH | `…/:candidateId/workspace` | 活動成員 | 主辦 `saveOrganizerWorkspacePreference` | 保留 |
 | POST | `…/:candidateId/workspace/complete-onboarding` | 活動成員 | 主辦 `completeOrganizerOnboarding` | 保留 |
 | GET／POST | `…/:candidateId/venues` | 活動成員 | 主辦 `listOrganizerVenues`、`createOrganizerVenue` | 保留 |

@@ -16,6 +16,7 @@ import { OrganizerMapPanel } from "./organizer-map-panel";
 import { ImportPanel } from "./organizer-import-panel";
 import { DraftForm } from "./organizer-draft-form";
 import { MembersPanel } from "./organizer-members-panel";
+import { DeleteDraftDialog } from "./organizer-delete-draft-dialog";
 import { PortalError, readSession, signOut, verifyLoginToken, type PortalSession } from "../circle-editor-client";
 import { createOrganizerEvent, listOrganizerEvents, readOrganizerEvent, saveOrganizerWorkspacePreference, startOrganizerAmendment, type OrganizerEventDetail, type OrganizerEventSummary, type OrganizerMapLocation } from "../organizer-client";
 import { type OrganizerVenueCatalog } from "../organizer-venue-catalog";
@@ -185,6 +186,7 @@ function OrganizerWorkspace({ session, eventSlot, onEvent }: { onEvent: (event: 
   const [pendingNavigation, setPendingNavigation] = useState<PendingNavigation | null>(null);
   const [notice, setNotice] = useState<Notice>(IDLE);
   const [startingAmendment, setStartingAmendment] = useState(false);
+  const [deletingDraft, setDeletingDraft] = useState(false);
   const [navigationSaving, setNavigationSaving] = useState(false);
   const [navigationSaveRefused, setNavigationSaveRefused] = useState(false);
   const [canSaveNavigation, setCanSaveNavigation] = useState(false);
@@ -395,6 +397,8 @@ function OrganizerWorkspace({ session, eventSlot, onEvent }: { onEvent: (event: 
                   onClick={() => requestNavigation("開啟社團管理", () => setSurface("circles"))}>社團管理</button>}
                 {active && detail?.claimReviewAvailable && <button type="button" className={styles.ghost} aria-current={surface === "notice" ? "page" : undefined}
                   onClick={() => requestNavigation("開啟活動公告", () => setSurface("notice"))}>活動公告</button>}
+                {active && detail?.event.id === selectedId && (detail.event.status === "draft" || detail.event.status === "changes_requested")
+                  && <button type="button" className={styles.dangerText} onClick={() => setDeletingDraft(true)}>{detail.event.operation === "AMEND" ? "刪除修正草稿" : "刪除草稿"}</button>}
               </div>
             </div>;
           })}
@@ -446,6 +450,18 @@ function OrganizerWorkspace({ session, eventSlot, onEvent }: { onEvent: (event: 
           onDirtyChange={setDirty}
           onDraftSaveReady={handleDraftSaveReady}
         />}
+      {deletingDraft && detail && <DeleteDraftDialog detail={detail} onClose={() => setDeletingDraft(false)} onDeleted={async () => {
+        const deletedId = detail.event.id;
+        const sibling = selectedGroup?.editions.find(event => event.id !== deletedId)?.id ?? null;
+        setDeletingDraft(false); setDirty(false); handleDraftSaveReady(null);
+        // A letter's link to this draft no longer leads anywhere.
+        const url = new URL(window.location.href);
+        if (url.searchParams.get("candidate") === deletedId) { url.searchParams.delete("candidate"); window.history.replaceState(null, "", url); }
+        setEvents(current => current.filter(event => event.id !== deletedId));
+        setSurface("data"); setDetail(null); setSelectedId(sibling);
+        setNotice({ kind: "ok", message: "草稿已刪除。" });
+        await reloadList().catch((error) => setNotice({ kind: "error", message: message(error) }));
+      }} />}
       {pendingNavigation && <div className={styles.dialogBackdrop}>
         <section ref={navigationDialog} className={styles.navigationDialog} role="dialog" aria-modal="true" aria-labelledby="unsaved-title" aria-describedby="unsaved-description" tabIndex={-1}>
           <h3 id="unsaved-title">尚有未儲存變更</h3>

@@ -353,3 +353,84 @@ test("a rejected replacement import leaves previous draft areas and rows intact,
   assert.equal(afterSuccess.import.rows[0].circleName, "新社團");
   assert.equal(afterSuccess.import.rows[0].areaId, "ALL");
 });
+
+test("a member deletes a draft with everything in it; a published event only loses its correction", async () => {
+  const created = await ok(await api.call("POST", "/api/admin/organizer/events", { cookie: admin,
+    body: { tentativeName: "建錯的活動", ownerEmail: "member@example.test" } }), 201);
+  const member = await api.signIn("member@example.test", { audience: "organizer" });
+  const id = created.candidateId;
+  const path = (suffix) => `/api/organizer/events/${id}${suffix}`;
+  const draft = structuredClone(state.draft);
+  delete draft.event.image;
+  draft.event.id = "wrong-event";
+  await ok(await api.call("PATCH", path(""), { cookie: member, body: { expectedVersion: 1, draft } }));
+  await ok(await api.call("PUT", path("/imports"), { cookie: member, body: {
+    expectedVersion: await version(id, member),
+    source: { fileName: "official.csv", worksheet: null, sha256: "c".repeat(64), sourceDescription: "主辦提供", mapping: { day: { fixed: "1" } } },
+    rows: [{ sourceRow: 2, dayId: "1", venueSpaceId: VENUE_SPACE_ID, areaId: "ALL", codes: ["A01"], circleName: "甲社", stableKey: null, identityGroup: null }],
+  } }));
+  const map = await ok(await api.call("POST", path("/maps"), { cookie: member, body: {
+    expectedVersion: await version(id, member), periodKey: "1", venueSpaceId: VENUE_SPACE_ID,
+    layout: { version: 2, template: "TAIWAN_GENERIC_V1", width: 100, height: 80, floor: { x: 0, y: 0, width: 100, height: 80 },
+      rows: [{ label: "A", orientation: "horizontal", confidence: 1, slots: [{ code: "A01", rect: { x: 5, y: 5, width: 10, height: 8 } }] }],
+      pillars: [], accessPoints: [], landmarks: [] },
+  } }), 201);
+  const upload = () => { const form = new FormData(); form.set("file", png(1200, 630)); return form; };
+  await ok(await api.call("PUT", path("/image"), { cookie: member, body: upload() }));
+  await ok(await api.call("PUT", path(`/maps/${map.draftId}/background`), { cookie: member, body: upload() }));
+  const files = async () => (await api.env.MAP_CONTRIBUTIONS.list()).objects.filter(({ key }) => key.includes(id)).length;
+  assert.equal(await files(), 2);
+
+  const remove = async (cookie, expectedVersion) => api.call("DELETE", path(""), { cookie, body: { expectedVersion: expectedVersion ?? await version(id, member) } });
+  assert.equal((await remove(stranger)).status, 404);
+  assert.equal((await remove(member, 1)).status, 409, "someone else's newer edit is not deleted unseen");
+
+  // A submitted version is waiting for its review and cannot be deleted; sent back, it can.
+  const submitted = await version(id, member);
+  await ok(await api.call("POST", path("/submit"), { cookie: member, body: { expectedVersion: submitted } }));
+  assert.equal((await remove(member)).status, 409);
+  await ok(await api.call("POST", `/api/admin/organizer/events/${id}/review`, { cookie: admin, body: { expectedVersion: submitted, decision: "changes_requested" } }));
+
+  // A colleague submits between the check and the deletion: the draft is refused with its pictures intact.
+  const kept = await files();
+  assert.ok(kept > 0);
+  const DB = api.env.DB;
+  api.env.DB = new Proxy(DB, { get: (target, key) => key === "batch"
+    ? async (statements) => {
+      await target.prepare("UPDATE organizer_event_candidates SET status = 'submitted' WHERE id = ?1").bind(id).run();
+      return target.batch(statements);
+    } : typeof target[key] === "function" ? target[key].bind(target) : target[key] });
+  try { assert.equal((await remove(member)).status, 409); } finally { api.env.DB = DB; }
+  assert.equal(await files(), kept);
+  await DB.prepare("UPDATE organizer_event_candidates SET status = 'changes_requested' WHERE id = ?1").bind(id).run();
+  await ok(await remove(member));
+
+  assert.equal((await api.call("GET", path(""), { cookie: admin })).status, 404);
+  assert.equal(await files(), 0);
+  // Read from the schema, so a table added later for candidates is covered too.
+  const { results: tables } = await api.database.prepare(
+    "SELECT m.name FROM sqlite_master m JOIN pragma_table_info(m.name) c WHERE m.type = 'table' AND c.name = 'candidate_id'").all();
+  assert.ok(tables.length > 10);
+  for (const { name } of tables) {
+    assert.equal((await api.database.prepare(`SELECT COUNT(*) AS n FROM ${name} WHERE candidate_id = ?1`).bind(id).first()).n, 0, name);
+  }
+  assert.equal((await api.database.prepare("SELECT COUNT(*) AS n FROM map_draft_revisions WHERE draft_id = ?1").bind(map.draftId).first()).n, 0);
+
+  // The published event itself is refused; its correction can go and be started again.
+  assert.equal((await api.call("DELETE", events(""), { cookie: owner, body: { expectedVersion: state.submittedVersion } })).status, 409);
+  const before = await publishedEvent();
+  const amend = async () => ok(await api.call("POST", events("/amendments"), { cookie: owner, body: { expectedVersion: state.submittedVersion } }), 201);
+  const correction = await amend();
+  await ok(await api.call("DELETE", `/api/organizer/events/${correction.candidateId}`, { cookie: owner, body: { expectedVersion: correction.version } }));
+  assert.deepEqual(await publishedEvent(), before);
+  await amend();
+});
+
+test("deleting the workspace an application opened keeps the decision", async () => {
+  const applicant = await api.signIn("third@example.test", { audience: "organizer" });
+  const applications = async () => (await ok(await api.call("GET", "/api/organizer/applications", { cookie: applicant }))).applications;
+  const [approved] = (await applications()).filter((entry) => entry.status === "approved");
+  await ok(await api.call("DELETE", `/api/organizer/events/${approved.candidateId}`, { cookie: applicant, body: { expectedVersion: 1 } }));
+  const after = (await applications()).find((entry) => entry.id === approved.id);
+  assert.deepEqual([after.status, after.candidateId], ["approved", null]);
+});

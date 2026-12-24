@@ -80,6 +80,8 @@ const routes: Route[] = [
     handle: (context, { candidateId }) => organizerFor(context).getOrganizerCandidate(context.request, candidateId) },
   { method: "PATCH", path: "/api/organizer/events/:candidateId",
     handle: (context, { candidateId }) => organizerFor(context).updateOrganizerCandidate(context.request, candidateId) },
+  { method: "DELETE", path: "/api/organizer/events/:candidateId",
+    handle: (context, { candidateId }) => organizerFor(context).deleteOrganizerCandidate(context.request, candidateId) },
   { method: "PATCH", path: "/api/organizer/events/:candidateId/workspace",
     handle: (context, { candidateId }) => organizerFor(context).updateOrganizerWorkspacePreference(context.request, candidateId) },
   { method: "POST", path: "/api/organizer/events/:candidateId/workspace/complete-onboarding",
