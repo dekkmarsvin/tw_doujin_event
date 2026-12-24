@@ -359,17 +359,24 @@ export type SnapGuide = {
   targetId: string;
 };
 
-type SnapTarget = { id: string; rect: MapRect; manual?: boolean };
-type SnapMode = "move" | ResizeCorner;
-type HorizontalEdge = "left" | "right";
-type VerticalEdge = "top" | "bottom";
+/** `flushOnly` marks what rows stand against but are not lined up with. */
+export type SnapTarget = { id: string; rect: MapRect; flushOnly?: boolean };
+/** Which edges a gesture may move: the whole box, all four sides on their own
+ * while a frame is being drawn, or the two sides a grabbed corner owns. */
+type SnapMode = "move" | "draw" | ResizeCorner;
 
-type AxisCandidate<Edge extends string> = {
-  delta: number;
-  edge: Edge;
-  position: number;
-  target: SnapTarget;
-};
+const HANDLE_RADIUS_PX = 10;
+
+/** Where the corner handles are grabbed. Each circle sits diagonally outside
+ * its corner, so it covers neither the frame nor a booth flush against one of
+ * its sides. A frame smaller than the handles gets none until it is zoomed in. */
+export function resizeHandles(bounds: MapRect, unitsPerPixel: number): { corner: ResizeCorner; x: number; y: number; radius: number }[] {
+  const radius = HANDLE_RADIUS_PX * unitsPerPixel;
+  if (Math.max(bounds.width, bounds.height) < radius * 2) return [];
+  const left = bounds.x - radius, right = bounds.x + bounds.width + radius;
+  const top = bounds.y - radius, bottom = bounds.y + bounds.height + radius;
+  return [{ corner: "nw", x: left, y: top, radius }, { corner: "ne", x: right, y: top, radius }, { corner: "se", x: right, y: bottom, radius }, { corner: "sw", x: left, y: bottom, radius }];
+}
 
 export function resizeRectFromCorner(rect: MapRect, corner: ResizeCorner, dx: number, dy: number, bounds: Pick<MapRect, "width" | "height">, minimumSize = 24): MapRect {
   const originalRight = rect.x + rect.width;
@@ -433,128 +440,101 @@ export function resizeRectUniformly(rect: MapRect, corner: ResizeCorner, dx: num
   };
 }
 
-function hasRequiredOverlap(start: number, length: number, targetStart: number, targetLength: number, ratio: number) {
-  const overlap = Math.max(0, Math.min(start + length, targetStart + targetLength) - Math.max(start, targetStart));
-  return overlap >= Math.min(length, targetLength) * ratio;
+type Axis = "x" | "y";
+type Span = { start: number; end: number };
+type SnapCandidate = { delta: number; edge: keyof Span; position: number; target: SnapTarget; manual?: boolean };
+
+const spanOf = (rect: MapRect, axis: Axis): Span => axis === "x"
+  ? { start: rect.x, end: rect.x + rect.width }
+  : { start: rect.y, end: rect.y + rect.height };
+const lengthOf = (span: Span) => span.end - span.start;
+/** How far two spans overlap; negative is the gap between them. */
+const shared = (a: Span, b: Span) => Math.min(a.end, b.end) - Math.max(a.start, b.start);
+
+/** Rows line up across a gangway, not across the hall. Measured in the
+ * neighbour's own thickness, because plans are drawn at any scale. */
+const NEIGHBOUR_REACH = 6;
+
+/** The boxes next to `rect` on `axis` whose edges it may line up with: close
+ * enough, and with nothing standing in between. */
+function neighbours(rect: MapRect, axis: Axis, targets: readonly SnapTarget[], threshold: number) {
+  const along: Axis = axis === "x" ? "y" : "x";
+  const own = spanOf(rect, axis);
+  const near = targets.filter((target) => !target.flushOnly).map((target) => {
+    const span = spanOf(target.rect, axis);
+    return { target, gap: -shared(own, span), before: span.start + span.end < own.start + own.end };
+  }).filter(({ target, gap }) => gap >= -threshold && gap <= Math.max(threshold, NEIGHBOUR_REACH * Math.min(target.rect.width, target.rect.height)));
+  return near.filter((item) => !near.some((other) => other.before === item.before && other.gap < item.gap - threshold
+    && shared(spanOf(other.target.rect, along), spanOf(item.target.rect, along)) > 0)).map(({ target }) => target);
 }
 
-/** An element edge reaches an eighth of the closest gap, so the band it
- * captures is a quarter of that gap and at least three quarters of every gap
- * stays reachable. Measured on the case in #286: at a quarter of the gap the
- * drag still froze for 6 of 20 frames and overshot by 2.7x, at an eighth it
- * settles to 2 frames and 1.7x -- ordinary snap-and-continue -- and tightening
- * it further changes nothing. */
-const CANDIDATE_REACH_RATIO = .125;
-
-/** How far an element edge may reach on this axis.
+/** Pulls the edges a gesture is moving onto the edges of the boxes next to it,
+ * and onto the hand-placed guides, within one fixed distance.
  *
- * A reach wider than the gaps between the edges it can snap to stops being a
- * nudge and becomes a lattice: every position along the drag is inside some
- * candidate's reach, so the rectangle stays pinned while the pointer walks on
- * and then leaps once it escapes. Copying a facing pair of columns is where
- * this bites. The copy lands flush against the row it came from, so its own
- * source contributes a full column of edges one booth-pitch apart, and at a
- * high zoom the fixed screen-pixel reach covers most of that pitch.
- *
- * Capping it at a quarter of the closest gap leaves at least half of every gap
- * reachable. Where the targets are further apart than the reach -- the
- * ordinary case, including a single facing row -- the closest gap is larger
- * than the threshold and nothing changes. Hand-placed guides are deliberate
- * targets and keep the full reach; only the edges that form the lattice are
- * capped, so a guide in a dense area is still easy to land on. */
-function elementReach<Edge extends string>(candidates: AxisCandidate<Edge>[], threshold: number) {
-  const positions = [...new Set(candidates.filter((candidate) => !candidate.target.manual).map((candidate) => candidate.position))].sort((a, b) => a - b);
-  let closest = Infinity;
-  // Coincident edges are one position, not a zero gap, so they must not
-  // collapse the reach to nothing and switch snapping off altogether.
-  for (let index = 1; index < positions.length; index += 1) {
-    const gap = positions[index] - positions[index - 1];
-    if (gap > 1e-6) closest = Math.min(closest, gap);
-  }
-  return Number.isFinite(closest) ? Math.min(threshold, closest * CANDIDATE_REACH_RATIO) : threshold;
-}
-
-function nearestCandidate<Edge extends string>(candidates: AxisCandidate<Edge>[], threshold: number) {
-  const reach = elementReach(candidates, threshold);
-  return candidates
-    .filter((candidate) => Math.abs(candidate.delta) <= (candidate.target.manual ? threshold : reach))
-    .sort((a, b) => Math.abs(a.delta) - Math.abs(b.delta) || Number(!!b.target.manual) - Number(!!a.target.manual) || a.target.id.localeCompare(b.target.id) || a.edge.localeCompare(b.edge))[0];
-}
-
-export function snapRectToAdjacentRects(
+ * Two kinds of match count: standing flush side by side, and lining up the same
+ * edge with a neighbour (top with top, left with left). `threshold` is the
+ * screen distance converted to map units, so it feels the same at every zoom. */
+export function snapRect(
   rect: MapRect,
-  targets: SnapTarget[],
-  options: {
+  targets: readonly SnapTarget[],
+  { bounds, mode, threshold, manualGuides = [] }: {
     bounds: Pick<MapRect, "width" | "height">;
     mode: SnapMode;
     threshold: number;
-    minimumSize?: number;
-    overlapRatio?: number;
     manualGuides?: readonly MapGuide[];
   },
 ): { rect: MapRect; guides: SnapGuide[] } {
-  const minimumSize = options.minimumSize ?? 24;
-  const overlapRatio = options.overlapRatio ?? .25;
-  const horizontalEdges: HorizontalEdge[] = options.mode === "move" ? ["left", "right"] : options.mode === "nw" || options.mode === "sw" ? ["left"] : ["right"];
-  const verticalEdges: VerticalEdge[] = options.mode === "move" ? ["top", "bottom"] : options.mode === "nw" || options.mode === "ne" ? ["top"] : ["bottom"];
-  const horizontalCandidates: AxisCandidate<HorizontalEdge>[] = [];
-  const verticalCandidates: AxisCandidate<VerticalEdge>[] = [];
-
-  targets.forEach((target) => {
-    if (hasRequiredOverlap(rect.y, rect.height, target.rect.y, target.rect.height, overlapRatio)) {
-      if (horizontalEdges.includes("left")) horizontalCandidates.push({ delta: target.rect.x + target.rect.width - rect.x, edge: "left", position: target.rect.x + target.rect.width, target });
-      if (horizontalEdges.includes("right")) horizontalCandidates.push({ delta: target.rect.x - (rect.x + rect.width), edge: "right", position: target.rect.x, target });
+  const snapAxis = (axis: Axis) => {
+    const across: Axis = axis === "x" ? "y" : "x";
+    const limit = axis === "x" ? bounds.width : bounds.height;
+    const own = spanOf(rect, axis), ownAcross = spanOf(rect, across);
+    const edges: (keyof Span)[] = mode === "move" || mode === "draw" ? ["start", "end"]
+      : [mode.includes(axis === "x" ? "w" : "n") ? "start" : "end"];
+    const candidates: SnapCandidate[] = [];
+    const add = (edge: keyof Span, position: number, target: SnapTarget, manual = false) => {
+      const delta = position - own[edge];
+      if (edges.includes(edge) && Math.abs(delta) <= threshold) candidates.push({ delta, edge, position, target, manual });
+    };
+    for (const target of targets) {
+      const span = spanOf(target.rect, axis), targetAcross = spanOf(target.rect, across);
+      if (shared(ownAcross, targetAcross) < Math.min(lengthOf(ownAcross), lengthOf(targetAcross)) * .25) continue;
+      add("start", span.end, target);
+      add("end", span.start, target);
     }
-    if (hasRequiredOverlap(rect.x, rect.width, target.rect.x, target.rect.width, overlapRatio)) {
-      if (verticalEdges.includes("top")) verticalCandidates.push({ delta: target.rect.y + target.rect.height - rect.y, edge: "top", position: target.rect.y + target.rect.height, target });
-      if (verticalEdges.includes("bottom")) verticalCandidates.push({ delta: target.rect.y - (rect.y + rect.height), edge: "bottom", position: target.rect.y, target });
+    for (const target of neighbours(rect, across, targets, threshold)) {
+      const span = spanOf(target.rect, axis);
+      add("start", span.start, target);
+      add("end", span.end, target);
     }
+    // A guide runs across the whole sheet and stays a target while locked.
+    for (const guide of manualGuides) if (guide.axis === axis) {
+      const target = { id: `guide:${guide.id}`, rect: axis === "x" ? { x: guide.position, y: 0, width: 0, height: bounds.height } : { x: 0, y: guide.position, width: bounds.width, height: 0 } };
+      for (const edge of edges) add(edge, guide.position, target, true);
+    }
+    candidates.sort((a, b) => Math.abs(a.delta) - Math.abs(b.delta) || Number(b.manual) - Number(a.manual));
+
+    const accepted: SnapCandidate[] = [];
+    let next = own;
+    for (const candidate of mode === "move" ? candidates.slice(0, 1) : edges.flatMap((edge) => candidates.find((item) => item.edge === edge) ?? [])) {
+      const trial = mode === "move" ? { start: own.start + candidate.delta, end: own.end + candidate.delta } : { ...next, [candidate.edge]: candidate.position };
+      if (trial.start < 0 || trial.end > limit || (mode !== "move" && lengthOf(trial) < .5)) continue;
+      next = trial;
+      accepted.push(candidate);
+    }
+    return { ...next, accepted };
+  };
+
+  const x = snapAxis("x"), y = snapAxis("y");
+  const guidesOn = (axis: Axis, accepted: SnapCandidate[], across: Span) => accepted.map(({ position, target }): SnapGuide => {
+    const span = spanOf(target.rect, axis === "x" ? "y" : "x");
+    return { axis, position, start: Math.min(across.start, span.start), end: Math.max(across.end, span.end), targetId: target.id };
   });
-
-  // Manual lines extend across the whole canvas and stay targets when locked.
-  for (const guide of options.manualGuides ?? []) {
-    const target: SnapTarget = { id: `guide:${guide.id}`, manual: true, rect: guide.axis === "x"
-      ? { x: guide.position, y: 0, width: 0, height: options.bounds.height }
-      : { x: 0, y: guide.position, width: options.bounds.width, height: 0 } };
-    if (guide.axis === "x") for (const edge of horizontalEdges) horizontalCandidates.push({ delta: guide.position - (edge === "left" ? rect.x : rect.x + rect.width), edge, position: guide.position, target });
-    if (guide.axis === "y") for (const edge of verticalEdges) verticalCandidates.push({ delta: guide.position - (edge === "top" ? rect.y : rect.y + rect.height), edge, position: guide.position, target });
-  }
-
-  const horizontal = nearestCandidate(horizontalCandidates, options.threshold);
-  const vertical = nearestCandidate(verticalCandidates, options.threshold);
-  const snapped = { ...rect };
-  const accepted: { horizontal?: AxisCandidate<HorizontalEdge>; vertical?: AxisCandidate<VerticalEdge> } = {};
-
-  if (horizontal) {
-    if (options.mode === "move") snapped.x += horizontal.delta;
-    else if (horizontal.edge === "left") { snapped.x += horizontal.delta; snapped.width -= horizontal.delta; }
-    else snapped.width += horizontal.delta;
-    if (snapped.x >= 0 && (options.mode === "move" || snapped.width >= minimumSize) && snapped.x + snapped.width <= options.bounds.width) accepted.horizontal = horizontal;
-    else Object.assign(snapped, { x: rect.x, width: rect.width });
-  }
-
-  if (vertical) {
-    if (options.mode === "move") snapped.y += vertical.delta;
-    else if (vertical.edge === "top") { snapped.y += vertical.delta; snapped.height -= vertical.delta; }
-    else snapped.height += vertical.delta;
-    if (snapped.y >= 0 && (options.mode === "move" || snapped.height >= minimumSize) && snapped.y + snapped.height <= options.bounds.height) accepted.vertical = vertical;
-    else Object.assign(snapped, { y: rect.y, height: rect.height });
-  }
-
-  const guides: SnapGuide[] = [];
-  if (accepted.horizontal) guides.push({
-    axis: "x",
-    position: accepted.horizontal.position,
-    start: Math.min(snapped.y, accepted.horizontal.target.rect.y),
-    end: Math.max(snapped.y + snapped.height, accepted.horizontal.target.rect.y + accepted.horizontal.target.rect.height),
-    targetId: accepted.horizontal.target.id,
-  });
-  if (accepted.vertical) guides.push({
-    axis: "y",
-    position: accepted.vertical.position,
-    start: Math.min(snapped.x, accepted.vertical.target.rect.x),
-    end: Math.max(snapped.x + snapped.width, accepted.vertical.target.rect.x + accepted.vertical.target.rect.width),
-    targetId: accepted.vertical.target.id,
-  });
-  return { rect: snapped, guides };
+  return {
+    rect: {
+      x: x.start, y: y.start,
+      width: mode === "move" ? rect.width : lengthOf(x),
+      height: mode === "move" ? rect.height : lengthOf(y),
+    },
+    guides: [...guidesOn("x", x.accepted, y), ...guidesOn("y", y.accepted, x)],
+  };
 }

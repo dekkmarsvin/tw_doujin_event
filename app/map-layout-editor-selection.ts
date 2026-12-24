@@ -1,5 +1,5 @@
-import { resolveMapLandmarkKind, type BoothRow, type BoothSlot, type EventMapLayout, type MapRect } from "./event-map";
-import { clamp, contiguousSegment, rowOrientationFromEndpoints, seamlessSpans } from "./map-layout-editor-geometry";
+import type { BoothRow, BoothSlot, EventMapLayout, MapRect } from "./event-map";
+import { clamp, contiguousSegment, rowOrientationFromEndpoints, seamlessSpans, type SnapTarget } from "./map-layout-editor-geometry";
 import { assignShapeBox } from "./map-shape-geometry";
 import { pathBounds, transformPath } from "./map-annotations";
 
@@ -414,37 +414,28 @@ export function selectionsWithinBox(layout: EventMapLayout, area: MapRect): Sele
   return selections;
 }
 
-/** Snap partners are the other rectangles of the same kind: booths align with
- * booths, pillars with pillars, enterprise landmarks with enterprise landmarks.
- * The hall outline has nothing of its kind to align to. */
-export function snapTargetsFor(layout: EventMapLayout, selection: RectSelection) {
-  if (selection.kind === "slot") return layout.rows.flatMap((row, rowIndex) => row.slots
-    .filter((slot, itemIndex) => rowIndex !== selection.rowIndex || itemIndex !== selection.itemIndex)
-    .map((slot) => ({ id: slot.code, rect: slot.rect })));
-  if (selection.kind === "pillar") return layout.pillars
-    .filter((pillar, itemIndex) => itemIndex !== selection.itemIndex)
-    .map((pillar) => ({ id: pillar.id, rect: pillar as MapRect }));
-  if (selection.kind === "landmark" && resolveMapLandmarkKind(layout.landmarks[selection.itemIndex] ?? { label: "" }) === "enterprise") return layout.landmarks
-    .filter((landmark, itemIndex) => itemIndex !== selection.itemIndex && resolveMapLandmarkKind(landmark) === "enterprise")
-    .map((landmark) => ({ id: landmark.id, rect: landmark.rect }));
-  return [];
-}
-
-/** A group snaps as one outer box, excluding every member from its targets. */
-export function snapTargetsOutsideSelection(layout: EventMapLayout, excluded: readonly Selection[]) {
-  const keys = new Set(excluded.map(selectionKey));
-  const all: Selection[] = [
-    { kind: "floor" },
-    ...layout.rows.flatMap((row, rowIndex) => row.slots.map((_, itemIndex): Selection => ({ kind: "slot", rowIndex, itemIndex }))),
+/** What a gesture can snap to: every row as the unbroken runs of booths it
+ * consists of, and every other box on the map. The elements being moved are
+ * left out, which also opens the gap a booth can be put back into. */
+export function snapTargetsOutsideSelection(layout: EventMapLayout, excluded: readonly Selection[]): SnapTarget[] {
+  const moving = new Set(excluded.map(selectionKey));
+  const targets: SnapTarget[] = [];
+  layout.rows.forEach((row, rowIndex) => {
+    const rects = row.slots.filter((_, itemIndex) => !moving.has(selectionKey({ kind: "slot", rowIndex, itemIndex }))).map(({ rect }) => rect);
+    for (let index = 0; index < rects.length;) {
+      const { items } = contiguousSegment(rects, index);
+      targets.push({ id: `row:${rowIndex}:${index}`, rect: boundingBox(items.map((item) => rects[item])) });
+      index = Math.max(...items) + 1;
+    }
+  });
+  const others: Selection[] = [
     ...layout.pillars.map((_, itemIndex): Selection => ({ kind: "pillar", itemIndex })),
     ...layout.landmarks.map((_, itemIndex): Selection => ({ kind: "landmark", itemIndex })),
-    ...layout.accessPoints.map((_, itemIndex): Selection => ({ kind: "access", itemIndex })),
-    ...(layout.servicePoints ?? []).map((_, itemIndex): Selection => ({ kind: "service", itemIndex })),
     ...(layout.spaceMarks ?? []).map((_, itemIndex): Selection => ({ kind: "space-mark", itemIndex })),
     ...(layout.notes ?? []).map((_, itemIndex): Selection => ({ kind: "note", itemIndex })),
-    ...(layout.paths ?? []).map((_, itemIndex): Selection => ({ kind: "path", itemIndex })),
   ];
-  return all.filter(item => !keys.has(selectionKey(item))).map(item => ({ id: selectionKey(item), rect: boxFor(layout, item)! }));
+  for (const item of others) if (!moving.has(selectionKey(item))) targets.push({ id: selectionKey(item), rect: boxFor(layout, item)!, ...(item.kind !== "landmark" && { flushOnly: true }) });
+  return targets;
 }
 
 export function slotSelections(selections: readonly Selection[]): SlotSelection[] {

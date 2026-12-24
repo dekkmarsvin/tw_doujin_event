@@ -11,7 +11,8 @@ export const PLACEMENT_LABELS: Record<PlacementTool, string> = {
   "space-mark": "保留／取消格",
   note: "文字註記",
 };
-export const PLACEMENT_DRAG_THRESHOLD_PX = 3;
+/** A press that moves less than this is a click, whatever is under it. */
+export const DRAG_THRESHOLD_PX = 4;
 type Point = { x: number; y: number };
 
 /** Access and service points are points: a click places one. */
@@ -34,12 +35,12 @@ export function facilityPreview(tool: FacilityTool, point: Point, bounds: Pick<E
 /** Classify in screen pixels, then create in map coordinates. A tiny jitter is
  * still a click at the original press; a one-dimensional drag creates nothing. */
 export function resolveFacilityPlacement(tool: FacilityTool, start: Point, end: Point, screenDelta: Point, bounds: Pick<EventMapLayout, "width" | "height">): MapRect | null {
-  const click = Math.hypot(screenDelta.x, screenDelta.y) < PLACEMENT_DRAG_THRESHOLD_PX;
+  const click = Math.hypot(screenDelta.x, screenDelta.y) < DRAG_THRESHOLD_PX;
   if (isPointFacilityTool(tool)) {
     return click ? { x: clamp(start.x, 0, bounds.width), y: clamp(start.y, 0, bounds.height), width: 0, height: 0 } : null;
   }
   if (click) return isAreaFacilityTool(tool) ? null : facilityPreview(tool, start, bounds);
-  if (Math.abs(screenDelta.x) < PLACEMENT_DRAG_THRESHOLD_PX || Math.abs(screenDelta.y) < PLACEMENT_DRAG_THRESHOLD_PX) return null;
+  if (Math.abs(screenDelta.x) < DRAG_THRESHOLD_PX || Math.abs(screenDelta.y) < DRAG_THRESHOLD_PX) return null;
   const rect = rectFromDrag(start, end, bounds);
   return rect.width > 0 && rect.height > 0 ? rect : null;
 }
