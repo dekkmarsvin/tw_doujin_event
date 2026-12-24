@@ -152,9 +152,9 @@ export function cardPointToMap(scene: CardScene, point: MapPoint): MapPoint | nu
   return { x: crop.x + (point.x - map.x) / scale, y: crop.y + (point.y - map.y) / scale };
 }
 
-function text(ctx: CanvasRenderingContext2D, value: string, x: number, y: number, maxWidth: number, size: number, weight = 600) {
-  ctx.font = `${weight} ${size}px "Microsoft JhengHei", "Noto Sans TC", sans-serif`;
-  while (ctx.measureText(value).width > maxWidth && size > 14) { size -= 1; ctx.font = `${weight} ${size}px "Microsoft JhengHei", sans-serif`; }
+export function text(ctx: CanvasRenderingContext2D, value: string, x: number, y: number, maxWidth: number, size: number, weight = 600, family = '"Microsoft JhengHei", "Noto Sans TC", sans-serif') {
+  ctx.font = `${weight} ${size}px ${family}`;
+  while (ctx.measureText(value).width > maxWidth && size > 14) { size -= 1; ctx.font = `${weight} ${size}px ${family}`; }
   if (ctx.measureText(value).width > maxWidth) {
     while (value.length && ctx.measureText(`${value}…`).width > maxWidth) value = value.slice(0, -1);
     value += "…";
@@ -231,23 +231,23 @@ export function drawCard(canvas: HTMLCanvasElement, scene: CardScene, progress: 
     ctx.font = "bold 12px sans-serif"; ctx.textAlign = "center"; ctx.fillText(String(i + 1), p.x, p.y + 4); ctx.textAlign = "left";
   });
   if (horizontal) { ctx.fillStyle = scene.settings.color; text(ctx, `${scene.settings.booth}  ·  ${scene.settings.account || "在這裡等你"}`, 38, g.height - 19, g.width - 200, 21, 700); }
-  drawQr(ctx, scene, g.qrBox);
+  drawQr(ctx, scene.qr, g.qrBox);
   ctx.fillStyle = "#62716b"; ctx.font = "13px sans-serif"; ctx.textAlign = "right";
   ctx.fillText("場刊 Map", g.width - 38, g.height - 16); ctx.textAlign = "left";
   return g;
 }
 
 /** Four-module quiet zone and integer pixels at the final PNG/GIF resolution. */
-function drawQr(ctx: CanvasRenderingContext2D, scene: CardScene, box: MapRect | null, outputScale = 1) {
+export function drawQr(ctx: CanvasRenderingContext2D, qr: boolean[][], box: MapRect | null, outputScale = 1) {
   if (!box) return;
-  const modules = scene.qr.length, cell = Math.max(2, Math.floor(3 * outputScale));
+  const modules = qr.length, cell = Math.max(2, Math.floor(3 * outputScale));
   const side = (modules + 8) * cell;
   const panel = { x: Math.round(box.x * outputScale), y: Math.round(box.y * outputScale), width: Math.round(box.width * outputScale), height: Math.round(box.height * outputScale) };
   const x = Math.round(panel.x + (panel.width - side) / 2), y = Math.round(panel.y + 8 * outputScale);
   // Repaint the opaque panel and integer module grid after GIF downsampling.
   ctx.fillStyle = "#fff"; ctx.fillRect(panel.x, panel.y, panel.width, panel.height);
   ctx.fillStyle = "#fff"; ctx.fillRect(x, y, side, side); ctx.fillStyle = "#000";
-  scene.qr.forEach((row, r) => row.forEach((dark, c) => { if (dark) ctx.fillRect(x + (c + 4) * cell, y + (r + 4) * cell, cell, cell); }));
+  qr.forEach((row, r) => row.forEach((dark, c) => { if (dark) ctx.fillRect(x + (c + 4) * cell, y + (r + 4) * cell, cell, cell); }));
 }
 
 export function loadImage(url: string, anonymous = false): Promise<HTMLImageElement> {
@@ -283,10 +283,10 @@ export function downloadBlob(blob: Blob, name: string) {
   anchor.href = url; anchor.download = name; anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
-export async function exportPng(scene: CardScene) {
-  const canvas = document.createElement("canvas"); drawCard(canvas, scene);
+export async function exportPng(booth: string, draw: (canvas: HTMLCanvasElement) => void) {
+  const canvas = document.createElement("canvas"); draw(canvas);
   const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(value => value ? resolve(value) : reject(new Error("圖片製作失敗，請重試。")), "image/png"));
-  downloadBlob(blob, `${scene.settings.booth}-攤位導引.png`);
+  downloadBlob(blob, `${booth}-攤位導引.png`);
 }
 
 export async function exportGif(scene: CardScene, report: (percent: number) => void) {
@@ -300,7 +300,7 @@ export async function exportGif(scene: CardScene, report: (percent: number) => v
   for (let i = 0; i < frames; i++) {
     const geometry = drawCard(full, scene, Math.min(1, i / Math.max(1, (frames - 1) * .8)));
     ctx.drawImage(full, 0, 0, frame.width, frame.height);
-    drawQr(ctx, scene, geometry.qrBox, ratio);
+    drawQr(ctx, scene.qr, geometry.qrBox, ratio);
     const { data } = ctx.getImageData(0, 0, frame.width, frame.height);
     const palette = quantize(data, 256), index = applyPalette(data, palette);
     gif.writeFrame(index, frame.width, frame.height, { palette, delay: i % 3 === 0 ? 90 : 80, repeat: 0 });
