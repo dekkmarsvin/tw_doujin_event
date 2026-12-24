@@ -89,6 +89,10 @@ export async function publishApprovedSnapshot(bucket: EventDataBucket, source: A
   if (!current) return fail("event_index_unavailable", "活動資料尚未上傳，無法發布。", true);
   const { index, etag } = current;
   if (!etag) fail("event_index_unversioned", "活動資料索引缺少版本標記，無法安全發布。", true);
+  const hidden = index.withdrawn?.find((entry) => entry.eventId === eventId);
+  // This very approval may have landed before the event was withdrawn.
+  if (hidden?.source?.approvalHash === source.approvalHash) return { alreadyPublished: true };
+  if (hidden) fail("event_withdrawn", "這場活動目前停止公開，請先恢復公開再核准。");
   const existing = index.events.find((entry) => entry.eventId === eventId);
   if (existing?.source?.approvalHash === source.approvalHash) return { alreadyPublished: true };
 
@@ -130,15 +134,44 @@ export async function publishApprovedSnapshot(bucket: EventDataBucket, source: A
   const next: EventIndex = {
     schema: EVENT_INDEX_SCHEMA, registry: version,
     events: existing ? index.events.map((item) => item.eventId === eventId ? entry : item) : [...index.events, entry],
+    ...(index.withdrawn?.length ? { withdrawn: index.withdrawn } : {}),
   };
+  await replaceIndex(bucket, next, version, etag!);
+  return { version, alreadyPublished: false };
+}
+
+/** Writes the next index, keeping a copy of it for rollback. */
+async function replaceIndex(bucket: EventDataBucket, next: EventIndex, version: string, etag: string) {
   const text = `${JSON.stringify(next)}\n`;
   // Every index stays restorable as a whole: a rollback copies one back.
   await bucket.put(indexHistoryKey(version), text, JSON_TYPE);
   // Only the index read above may be replaced: another publication that
   // finished in between keeps its version, and this one is retried.
-  const written = await bucket.put(EVENT_INDEX_KEY, text, { ...JSON_TYPE, onlyIf: { etagMatches: etag! } });
+  const written = await bucket.put(EVENT_INDEX_KEY, text, { ...JSON_TYPE, onlyIf: { etagMatches: etag } });
   if (written === null) fail("event_index_changed", "另一筆發布剛完成，請重試。", true);
-  return { version, alreadyPublished: false };
+}
+
+/**
+ * Takes a published event out of public view, or puts it back as it was. Its
+ * files, circle ids and version stay untouched; only the index moves, so every
+ * reader path stops or resumes with one write. False when it already was so.
+ */
+export async function setEventWithdrawn(bucket: EventDataBucket, eventId: string, withdrawn: boolean, now = Date.now) {
+  const current = await readEventIndexObject(bucket);
+  if (!current?.etag) return fail("event_index_unavailable", "活動資料暫時無法讀取，請稍後再試。", true);
+  const { index, etag } = current;
+  const hidden = index.withdrawn ?? [];
+  const [from, to] = withdrawn ? [index.events, hidden] : [hidden, index.events];
+  const entry = from.find((item) => item.eventId === eventId);
+  if (!entry) return to.some((item) => item.eventId === eventId) ? false : fail("event_not_found", "找不到這場活動。");
+  // Reader pages cannot open without any published event.
+  if (withdrawn && index.events.length === 1) fail("last_public_event", "這是目前唯一公開的活動，無法停止公開。");
+  const rest = from.filter((item) => item !== entry);
+  const moved = [...to, entry];
+  const next: EventIndex = withdrawn ? { ...index, events: rest, withdrawn: moved } : { ...index, events: moved, withdrawn: rest };
+  if (!next.withdrawn?.length) delete next.withdrawn;
+  await replaceIndex(bucket, next, uniqueVersion(now()), etag);
+  return true;
 }
 
 /**
@@ -155,6 +188,9 @@ export function createR2AmendmentBaselineLoader(bucket: EventDataBucket) {
     const artifacts = await buildApprovedPublicationArtifacts({ snapshotJson: source.snapshotJson, approvalHash: source.approvalHash }).catch(() => { throw changed(); });
     if (artifacts.snapshot.candidateId !== source.candidateId || artifacts.snapshot.candidateVersion !== source.candidateVersion) throw changed();
     const eventId = artifacts.event.id;
+    if (current?.index.withdrawn?.some((item) => item.eventId === eventId)) {
+      throw new AmendmentBaselineError("event_withdrawn", "這場活動目前停止公開，恢復公開後才能修正。");
+    }
     const entry = current?.index.events.find((item) => item.eventId === eventId);
     if (!current || !entry || (entry.source && entry.source.approvalHash !== source.approvalHash)) throw changed();
     try {

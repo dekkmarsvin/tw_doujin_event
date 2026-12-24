@@ -66,7 +66,7 @@ export function createOrganizerAccess(dependencies: Pick<PortalDependencies, "re
 export type OrganizerAccess = ReturnType<typeof createOrganizerAccess>;
 
 export function createOrganizer(dependencies: PortalDependencies, auth: Auth, admin: Admin) {
-  const { publishApprovedEvent, repository, sendMail, mailRecipientAllowed, config } = dependencies;
+  const { publishApprovedEvent, eventVisibility, repository, sendMail, mailRecipientAllowed, config } = dependencies;
   const { isAdmin, clientIpHash, currentSession } = auth;
   const { requireAdmin, moderation: { decideReviewClaim, applyTakedown, searchTakedownCircles } } = admin;
   const { dataUpdatedAt, eventEndsAt } = createEventScope(config);
@@ -408,6 +408,9 @@ export function createOrganizer(dependencies: PortalDependencies, auth: Auth, ad
         updatedAt: candidate.updated_at,
         updatedByRole: candidate.last_updated_role,
         role: access.role,
+        // A CREATE draft's event id is only a proposal, so it says nothing here.
+        withdrawn: (candidate.published_version !== null || candidate.publication_operation === "AMEND")
+          && (await eventVisibility.withdrawn().catch(() => [])).some((entry) => entry.eventId === candidate.event_id),
       },
       draft,
       venueCatalog,

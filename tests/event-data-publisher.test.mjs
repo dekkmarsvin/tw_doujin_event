@@ -6,7 +6,7 @@ import { adoptedAmendmentFixture, amendmentFixture, hash } from "./support/organ
 const vite = await createServer({ configFile: false, root: process.cwd(), server: { middlewareMode: true }, appType: "custom", environments: { ssr: {} }, logLevel: "silent" });
 if (!isRunnableDevEnvironment(vite.environments.ssr)) throw new Error("Vite SSR unavailable");
 const runner = vite.environments.ssr.runner;
-const { publishApprovedSnapshot, createR2AmendmentBaselineLoader } = await runner.import("/app/event-data-publisher.ts");
+const { publishApprovedSnapshot, createR2AmendmentBaselineLoader, setEventWithdrawn } = await runner.import("/app/event-data-publisher.ts");
 const api = await runner.import("/app/organizer-amendment-baseline.ts");
 after(() => vite.close());
 
@@ -87,6 +87,31 @@ test("a repeated approval changes nothing, and a first publication never overwri
   const other = await amendmentFixture(runner, (snapshot) => { snapshot.candidateId = "other"; });
   await assert.rejects(publishApprovedSnapshot(store, { ...published(other), candidateId: "other" }, tick), { code: "event_id_collision" });
   assert.equal(store.store.get("index.json").text, before);
+});
+
+test("publishing leaves a withdrawn event hidden, and nothing new is published for it", async () => {
+  const fixture = await amendmentFixture(runner);
+  const store = seeded();
+  await publishApprovedSnapshot(store, published(fixture), tick);
+  const other = { eventId: "event-other", version: "v1", files: [], definition: {}, references: [] };
+  const index = store.read("index.json");
+  await store.put("index.json", JSON.stringify({ ...index, events: [...index.events, other] }));
+  assert.equal(await setEventWithdrawn(store, "event-alpha", true, tick), true);
+
+  // The approval that already landed can still be recorded; a different one is refused.
+  assert.deepEqual(await publishApprovedSnapshot(store, published(fixture), tick), { alreadyPublished: true });
+  const changed = await amendmentFixture(runner, (snapshot) => { snapshot.candidateId = "other"; });
+  await assert.rejects(publishApprovedSnapshot(store, { ...published(changed), candidateId: "other" }, tick), { code: "event_withdrawn", retryable: false });
+  await assert.rejects(createR2AmendmentBaselineLoader(store)(fixture.source), { code: "event_withdrawn" });
+
+  // Another event's publication keeps it withdrawn.
+  assert.equal(await setEventWithdrawn(store, "event-alpha", false, tick), true);
+  assert.equal(await setEventWithdrawn(store, "event-other", true, tick), true);
+  const lone = store.read("index.json");
+  await store.put("index.json", JSON.stringify({ ...lone, registry: "r0", events: [] }));
+  await publishApprovedSnapshot(store, published(fixture), tick);
+  assert.deepEqual(store.read("index.json").events.map(({ eventId }) => eventId), ["event-alpha"]);
+  assert.deepEqual(store.read("index.json").withdrawn, [other]);
 });
 
 test("an index replaced during publication is kept, and the publication asks to be retried", async () => {

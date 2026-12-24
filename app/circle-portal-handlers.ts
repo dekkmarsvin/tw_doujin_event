@@ -1,6 +1,7 @@
 import { type CircleOverrideFields } from "./circle-overrides";
 import { type PortalMail } from "./portal-mail";
 import type { IdentityRepository } from "../db/identity-repository";
+import type { EventIndexEntry } from "./event-data-store";
 import { type HostedThumbnailStore } from "./hosted-thumbnails";
 import { type MapContributionFileStore } from "./map-contribution-files";
 import { type AmendmentPublishedSource, type OrganizerAmendmentBaseline } from "./organizer-amendment-baseline";
@@ -50,6 +51,11 @@ export type PortalDependencies = {
    * last (#569). Present only where publishing is enabled. */
   publishApprovedEvent?: (source: { snapshotJson: string; approvalHash: string; candidateId: string; candidateVersion: number },
     beforeWrite: () => Promise<void>) => Promise<unknown>;
+  /** Events an admin took out of public view, and the switch itself. */
+  eventVisibility: {
+    withdrawn: () => Promise<EventIndexEntry[]>;
+    setWithdrawn: (eventId: string, withdrawn: boolean) => Promise<boolean>;
+  };
   repository: IdentityRepository;
   sendMail: (message: PortalMail) => Promise<void>;
   /**

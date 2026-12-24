@@ -264,6 +264,14 @@ export function takedownOverride(circleId: string, reason: string, eventId?: str
   return call<{ ok: true }>("/api/admin/overrides", { method: "POST", body: JSON.stringify({ circleId, reason }) }, eventId);
 }
 
+export function listWithdrawnEvents() {
+  return call<{ events: Array<{ definition: unknown; references: unknown }> }>("/api/admin/events/withdrawn");
+}
+
+export function setEventPublic(eventId: string, visible: boolean) {
+  return call<{ ok: true }>(`/api/admin/events/${encodeURIComponent(eventId)}/visibility`, { method: "POST", body: JSON.stringify({ public: visible }) });
+}
+
 export type TakedownCircle = { circleId: string; name: string; status: "live" | "takendown" | "none"; cleanupPending?: boolean; verifiedClaimId?: string };
 export function searchTakedownCircles(query: string, eventId: string) {
   return call<{ circles: TakedownCircle[] }>(`/api/admin/overrides?q=${encodeURIComponent(query)}`, undefined, eventId);

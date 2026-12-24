@@ -1,6 +1,8 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { listOrganizerEvents, type OrganizerEventSummary } from "../organizer-client";
-import { PUBLISHED_EVENTS, getPublishedEvent } from "../event-catalog";
+import { PUBLISHED_EVENTS, getPublishedEvent, parseEventDefinition, type EventDefinition } from "../event-catalog";
+import { listWithdrawnEvents } from "../circle-editor-client";
+import { EventVisibilityButton } from "./admin-event-visibility";
 import { eventsByProximity, taipeiDate } from "../event-calendar";
 import { adminHref } from "./admin-navigation";
 import { ADMIN_REFRESH_INTERVAL, useAdminReviewQueue } from "./use-admin-review-queue";
@@ -27,6 +29,7 @@ function AdminDashboard({ queueState, mode }: { queueState?: ReturnType<typeof u
   const overview = mode === "overview";
   const operations = useAdminSiteStatus();
   const [candidates, setCandidates] = useState<OrganizerEventSummary[] | null>(null);
+  const [withdrawn, setWithdrawn] = useState<EventDefinition[]>([]);
   const [error, setError] = useState("");
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
   const [today] = useState(() => taipeiDate(Date.now()));
@@ -34,12 +37,13 @@ function AdminDashboard({ queueState, mode }: { queueState?: ReturnType<typeof u
   const loadCandidates = useCallback(async () => {
     const request = ++sequence.current.value;
     try {
-      const answer = await listOrganizerEvents();
+      const [answer, hidden] = await Promise.all([listOrganizerEvents(), mode === "list" ? listWithdrawnEvents() : { events: [] }]);
       if (request !== sequence.current.value) return;
+      setWithdrawn(hidden.events.map(({ definition, references }) => parseEventDefinition(definition, references)));
       setCandidates(answer.events);
       setError(""); setUpdatedAt(Date.now());
     } catch (failure) { if (request === sequence.current.value) setError(failure instanceof Error ? failure.message : "無法取得活動工作版次。"); }
-  }, []);
+  }, [mode]);
   useEffect(() => { const requests = sequence.current; queueMicrotask(() => void loadCandidates()); return () => { ++requests.value; }; }, [loadCandidates]);
   // The queue refreshes itself; the dashboard keeps its other two reads on the same rhythm.
   useVisibleRefresh(() => { void operations.load(true); void loadCandidates(); }, ADMIN_REFRESH_INTERVAL);
@@ -62,7 +66,7 @@ function AdminDashboard({ queueState, mode }: { queueState?: ReturnType<typeof u
           {queueState?.loadError && <><p className={styles.error} role="alert">待審摘要更新失敗：{queueState.loadError}</p>
             {queueState.updatedAt && <p className={ui.status}>待審摘要更新於 {adminDate(queueState.updatedAt)}</p>}</>}
           {error && <><p className={styles.error} role="alert">活動內容更新失敗：{error}</p>{updatedAt && <p className={ui.status}>活動內容更新於 {adminDate(updatedAt)}</p>}</>}
-          <AdminEventList candidates={candidates} readFailed={!!error} queue={queue} today={today} />
+          <AdminEventList candidates={candidates} withdrawn={withdrawn} readFailed={!!error} queue={queue} today={today} />
         </> : <section className={styles.card} aria-labelledby="tasks-heading"><h3 id="tasks-heading">需要處理</h3>
           {queueState?.loadError && <><p className={styles.error} role="alert">待審摘要更新失敗：{queueState.loadError}</p>
             {queueState.updatedAt && <p className={ui.status}>待審摘要更新於 {adminDate(queueState.updatedAt)}</p>}</>}
@@ -106,8 +110,8 @@ function AdminDashboard({ queueState, mode }: { queueState?: ReturnType<typeof u
   </>;
 }
 
-function AdminEventList({ candidates, readFailed, queue, today }: { candidates: OrganizerEventSummary[] | null; readFailed: boolean; queue: ReviewQueue | null | undefined; today: string }) {
-  const groups = groupAdminEvents(candidates ?? [], PUBLISHED_EVENTS, today);
+function AdminEventList({ candidates, withdrawn, readFailed, queue, today }: { candidates: OrganizerEventSummary[] | null; withdrawn: EventDefinition[]; readFailed: boolean; queue: ReviewQueue | null | undefined; today: string }) {
+  const groups = groupAdminEvents(candidates ?? [], PUBLISHED_EVENTS, today, withdrawn);
   // Groups arrive current first; ended ones sit under a divider once something precedes them.
   const firstEnded = groups.findIndex(group => activityTime(group.calendar, today) === "已結束");
   return <div className={ui.eventList} aria-label="完整活動總表">
@@ -122,8 +126,10 @@ function AdminEventList({ candidates, readFailed, queue, today }: { candidates: 
       <header><h3>{group.name}</h3><p>{group.calendar.label}{activityTime(group.calendar, today) !== group.calendar.label && ` · ${activityTime(group.calendar, today)}`}</p>{group.published?.venue && <p>{group.published.venue}</p>}</header>
       <div className={ui.eventVersions}>
         <section aria-label="目前公開內容"><h4>目前公開內容</h4>{group.published ? <>
-          <p>已公開{live?.edition ? ` · 第 ${live.edition} 版` : ""}</p><p>{group.calendar.label}</p><a href={`/events/${encodeURIComponent(group.eventId!)}/`}>查看公開頁</a>
-        </> : <p>尚未公開</p>}</section>
+          <p>已公開{live?.edition ? ` · 第 ${live.edition} 版` : ""}</p><p>{group.calendar.label}</p><div className={ui.detailActions}><a href={`/events/${encodeURIComponent(group.eventId!)}/`}>查看公開頁</a>
+            {PUBLISHED_EVENTS.length > 1 && <EventVisibilityButton eventId={group.eventId!} name={group.name} restore={false} />}</div>
+        </> : group.withdrawn ? <><p>已停止公開</p><EventVisibilityButton eventId={group.eventId!} name={group.name} restore /></>
+          : <p>尚未公開</p>}</section>
         <section aria-label="工作版次"><h4>工作版次</h4>{group.editions.length ? <>
           {shown.length > 0 && <ul className={ui.editions}>{shown.map(edition)}</ul>}
           {earlier.length > 0 && <details className={ui.earlierEditions}><summary>較早版本 {earlier.length} 筆</summary><ul className={ui.editions}>{earlier.map(edition)}</ul></details>}

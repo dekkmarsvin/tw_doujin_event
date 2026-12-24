@@ -4,7 +4,8 @@ import type { AdminAccountCircleSearchResponse, AdminAccountDetailResponse } fro
 import { normalizeCircleName, type CircleViewRecord } from "../app/circle-records";
 import { createAdminReferenceHandlers } from "../app/admin-reference-handlers";
 import { type CircleOverrideFields } from "../app/circle-overrides";
-import { getEventDefinition } from "../app/event-catalog";
+import { getEventDefinition, parseEventDefinition } from "../app/event-catalog";
+import { PublicationFailure } from "../app/organizer-publication";
 import { isEmailShaped, normalizeEmail } from "../app/portal-crypto";
 import type { ClaimMethod } from "../db/identity-repository";
 import { emailAuditSubjectId } from "./auth";
@@ -25,9 +26,9 @@ import type { PortalDependencies } from "../app/circle-portal-handlers";
 const ACCOUNT_SEARCH_LIMIT = 20;
 
 type AdminDependencies = Pick<PortalDependencies,
-  "repository" | "lookupCircle" | "searchCircles" | "projectCircle" | "thumbnailStore" | "config">;
+  "repository" | "lookupCircle" | "searchCircles" | "projectCircle" | "thumbnailStore" | "eventVisibility" | "config">;
 
-export function createAdmin({ repository, lookupCircle, searchCircles, projectCircle, thumbnailStore, config }: AdminDependencies, auth: Auth) {
+export function createAdmin({ repository, lookupCircle, searchCircles, projectCircle, thumbnailStore, eventVisibility, config }: AdminDependencies, auth: Auth) {
   const { isAdmin, clientIpHash, currentSession } = auth;
   const { dataUpdatedAt, eventEndsAt, currentPhase, eventScoped } = createEventScope(config);
 
@@ -467,6 +468,40 @@ export function createAdmin({ repository, lookupCircle, searchCircles, projectCi
     return json({ error: "補充資料已更新或撤下，請重新搜尋後再操作。" }, 409);
   }
 
+  async function adminListWithdrawnEvents(request: Request) {
+    const gate = await requireAdmin(request);
+    if (!gate.ok) return gate.response;
+    return json({ events: (await eventVisibility.withdrawn()).map(({ definition, references }) => ({ definition, references })) });
+  }
+
+  /** Takes a published event out of public view, or puts it back. */
+  async function adminSetEventVisibility(request: Request, eventId: string) {
+    const gate = await requireAdmin(request);
+    if (!gate.ok) return gate.response;
+    const visible = (await readJson(request))?.public;
+    if (typeof visible !== "boolean") return json({ error: "請選擇停止公開或恢復公開。" }, 400);
+    if (visible) {
+      // An edit that overlapped the withdrawal may have skipped its rebuild;
+      // what was deleted meanwhile must not come back with the event.
+      const entry = (await eventVisibility.withdrawn()).find((item) => item.eventId === eventId);
+      if (entry) {
+        const event = parseEventDefinition(entry.definition, entry.references);
+        await repository.rebuildOverridesDoc(eventId, event.dataUpdatedAt, config.now(), config.now() > Date.parse(event.eventEndsAt) ? "after" : "during");
+      }
+    }
+    let changed: boolean;
+    try { changed = await eventVisibility.setWithdrawn(eventId, !visible); }
+    catch (error) {
+      if (!(error instanceof PublicationFailure)) throw error;
+      return json({ error: error.message, code: error.code }, error.code === "event_not_found" ? 404 : error.retryable ? 503 : 409);
+    }
+    if (changed) await repository.writeAudit({
+      at: config.now(), actorAccountId: gate.session.accountId, actorRole: "admin", action: visible ? "event.restored" : "event.withdrawn",
+      subjectType: "event", subjectId: eventId, ipHash: await clientIpHash(request),
+    });
+    return json({ ok: true });
+  }
+
   return {
     requireAdmin,
     moderation: { decideReviewClaim, applyTakedown, searchTakedownCircles },
@@ -474,6 +509,7 @@ export function createAdmin({ repository, lookupCircle, searchCircles, projectCi
       ...createAdminReferenceHandlers(repository, requireAdmin, config.now),
       adminGetSiteSettings, adminUpdateSiteSettings, adminRequestServiceCheck,
       adminListAdmins, adminManageAdmins, adminAccountDetail, adminSearchAccountsByCircle, adminDisableAccount,
+      adminListWithdrawnEvents, adminSetEventVisibility,
       // Cross-event and read-only; it filters to served events itself.
       adminReviewQueue,
       // Event-scoped: each answers only for the event the request named.

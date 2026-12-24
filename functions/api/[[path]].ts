@@ -66,6 +66,9 @@ const routes: Route[] = [
   { method: "GET", path: "/api/admin/accounts", handle: (context) => new URL(context.request.url).searchParams.has("circle")
     ? adminFor(context).adminSearchAccountsByCircle(context.request) : adminFor(context).adminAccountDetail(context.request) },
   { method: "POST", path: "/api/admin/accounts", handle: (context) => adminFor(context).adminDisableAccount(context.request) },
+  { method: "GET", path: "/api/admin/events/withdrawn", handle: (context) => adminFor(context).adminListWithdrawnEvents(context.request) },
+  { method: "POST", path: "/api/admin/events/:eventId/visibility",
+    handle: (context, { eventId }) => adminFor(context).adminSetEventVisibility(context.request, eventId) },
   { method: "GET", path: "/api/admin/references", handle: (context) => adminFor(context).adminListReferences(context.request) },
   { method: "POST", path: "/api/admin/references", handle: (context) => adminFor(context).adminCreateReference(context.request) },
   { method: "GET", path: "/api/organizer/applications", handle: (context) => organizerFor(context).listEventApplications(context.request) },
