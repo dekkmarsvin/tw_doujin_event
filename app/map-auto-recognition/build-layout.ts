@@ -5,12 +5,13 @@
  * Geometry says where booths are, not what they are called. Names come from
  * the organizer's booth list when one is given:
  *
- * 1. **Which block is which row.** The list says how many booths each row
- *    prefix has. Blocks are walked in a spatial order and aligned with the
- *    list in order, each row taking a block (or run of collinear blocks) with
- *    that many booths, give or take two. Plans disagree on where "A" starts,
- *    so several walking orders are tried and the one that places the most
- *    rows wins.
+ * 1. **Which block is which row.** A name read beside a block decides, as
+ *    long as the row has about that many booths. Rows without a readable name
+ *    go by booth count: blocks are walked in a spatial order and aligned with
+ *    the list in order, each row taking a block (or run of collinear blocks)
+ *    with that many booths, give or take two. Plans disagree on where "A"
+ *    starts, so several walking orders are tried and the one that places the
+ *    most rows wins.
  * 2. **Which booth is which number.** Every plausible path through a row
  *    (start corner, U-turn or parallel lines, printed with or without leading
  *    zeros) is scored by how alike the glyphs it calls "7" look, first within
@@ -122,6 +123,14 @@ function chainable(blocks: CellBlock[], a: number, b: number, major: "x" | "y") 
     && overlapShare(blocks[a].bounds, blocks[b].bounds, major) >= 0.7;
 }
 
+/** How many booths a plan may print for a row. Booths nobody booked are on
+ * the plan but not in the list, so gaps in the numbers count; a row numbered
+ * from 101 has no hundred booths missing. */
+function printedCount(row: BoothListRow) {
+  const highest = row.entries[row.entries.length - 1].number;
+  return highest <= row.entries.length * 2 ? Math.max(highest, row.entries.length) : row.entries.length;
+}
+
 /** How far a block's booth count may be from the list and still be the
  * row: a booth or two the recogniser missed, never a fifth of the row. */
 const tolerance = (need: number) => Math.min(2, Math.floor(need * 0.1));
@@ -147,7 +156,7 @@ function alignRows(blocks: CellBlock[], rows: BoothListRow[], rowIndexes: number
       if (j < B && better(table[i][j + 1], here.score, here.skipped + 1)) table[i][j + 1] = { score: here.score, skipped: here.skipped + 1, from: [i, j], take: null };
       if (i < R && better(table[i + 1][j], here.score, here.skipped)) table[i + 1][j] = { score: here.score, skipped: here.skipped, from: [i, j], take: null };
       if (i >= R || j >= B) continue;
-      const need = rows[rowIndexes[i]].entries.length;
+      const listed = rows[rowIndexes[i]].entries.length, printed = printedCount(rows[rowIndexes[i]]);
       const chain: number[] = [];
       let total = 0;
       for (let k = j; k < B; k += 1) {
@@ -155,12 +164,12 @@ function alignRows(blocks: CellBlock[], rows: BoothListRow[], rowIndexes: number
         if (chain.length && (walked.band[block] !== walked.band[chain[0]] || !chainable(blocks, chain[chain.length - 1], block, major))) break;
         chain.push(block);
         total += blocks[block].cells.length;
-        const difference = Math.abs(total - need);
-        if (difference <= tolerance(need)) {
+        const difference = Math.min(Math.abs(total - listed), Math.abs(total - printed));
+        if (difference <= tolerance(printed)) {
           const score = here.score + matchWeight(difference);
           if (better(table[i + 1][k + 1], score, here.skipped)) table[i + 1][k + 1] = { score, skipped: here.skipped, from: [i, j], take: [...chain] };
         }
-        if (total > need + 2) break;
+        if (total > printed + 2) break;
       }
     }
   }
@@ -175,18 +184,79 @@ function alignRows(blocks: CellBlock[], rows: BoothListRow[], rowIndexes: number
   return { assigned, score: end.score, skipped: end.skipped };
 }
 
+/** A printed name read this clearly is a name; look-alikes (O and Q) are then
+ * told apart by giving every row its best block, not every block its best row. */
+const CLEAR_NAME = 0.78;
+const POSSIBLE_NAME = 0.6;
+
+/** Rows whose name is printed beside a block. A name is only believed when the
+ * booth count agrees, and only on a plan where names explain a fair share of
+ * the blocks; otherwise nothing is returned and counting does the work.
+ * `refused` blocks carry a name whose row they do not fit: whatever they are,
+ * they are not some other row that happens to have as many booths. */
+function matchNames(blocks: CellBlock[], rows: BoothListRow[], names: ReadonlyArray<ReadonlyMap<string, number>>): { matched: Map<number, Unit>; refused: number[] } {
+  const size = (b: number) => blocks[b].cells.length;
+  const need = rows.map(printedCount);
+  const complete = (r: number) => Math.abs(total(r) - rows[r].entries.length) <= tolerance(rows[r].entries.length);
+  const slack = need.map((count) => Math.max(2, Math.round(count * 0.15)));
+  const clear = blocks.map((_, b) => Math.max(0, ...rows.map((row) => names[b].get(row.label) ?? 0)) >= CLEAR_NAME);
+  const score = (b: number, r: number) => (names[b].get(rows[r].label) ?? 0) + (Math.abs(size(b) - need[r]) <= tolerance(need[r]) ? 0.15 : 0);
+  const units: number[][] = rows.map(() => []);
+  const total = (r: number) => units[r].reduce((sum, b) => sum + size(b), 0);
+  const fits = (b: number, r: number) => (units[r].length ? !complete(r) && total(r) + size(b) <= need[r] : size(b) <= need[r] + slack[r]);
+  const held = new Set<number>();
+  const give = (b: number, r: number) => { units[r].push(b); held.add(b); };
+  const pairs = blocks.flatMap((_, b) => (clear[b] ? rows.map((__, r) => ({ b, r, score: score(b, r) })) : []))
+    .filter(({ b, r }) => (names[b].get(rows[r].label) ?? 0) >= POSSIBLE_NAME)
+    .sort((x, y) => y.score - x.score);
+  for (const { b, r } of pairs) if (!held.has(b) && fits(b, r)) give(b, r);
+
+  // The rest of a row broken by a gangway carries no name of its own.
+  for (let grown = true; grown;) {
+    grown = false;
+    rows.forEach((_, r) => {
+      const next = blocks.map((__, b) => b).filter((b) => !held.has(b) && !clear[b] && fits(b, r)).flatMap((b) => units[r].flatMap((own) => {
+        const major = orientationOf(blocks[own]) === "vertical" ? "x" as const : "y" as const;
+        if (!chainable(blocks, own, b, major)) return [];
+        const [a0, a1] = span(blocks[own].bounds, major === "x" ? "y" : "x"), [b0, b1] = span(blocks[b].bounds, major === "x" ? "y" : "x");
+        return [{ b, distance: Math.max(a0 - b1, b0 - a1) }];
+      })).sort((x, y) => x.distance - y.distance)[0];
+      if (next) { give(next.b, r); grown = true; }
+    });
+  }
+  // Or it stands elsewhere, and is the only block of the missing size.
+  rows.forEach((_, r) => {
+    const missing = need[r] - total(r);
+    if (!units[r].length || missing < 3 || complete(r)) return;
+    const others = blocks.map((__, b) => b).filter((b) => !held.has(b) && !clear[b] && size(b) === missing);
+    if (others.length === 1) give(others[0], r);
+  });
+
+  const matched = new Map<number, Unit>();
+  rows.forEach((_, r) => {
+    if (!units[r].length || total(r) < rows[r].entries.length * 0.6) return;
+    const vertical = orientationOf(blocks[units[r][0]]) === "vertical";
+    units[r].sort((a, b) => (vertical ? blocks[a].bounds.y - blocks[b].bounds.y : blocks[a].bounds.x - blocks[b].bounds.x));
+    matched.set(r, { blocks: units[r], count: total(r) });
+  });
+  const explained = [...matched.values()].reduce((sum, unit) => sum + unit.blocks.length, 0);
+  if (explained < blocks.filter((block) => block.cells.length >= 4).length * 0.4) return { matched: new Map(), refused: [] };
+  const placed = new Set([...matched.values()].flatMap((unit) => unit.blocks));
+  return { matched, refused: blocks.map((_, b) => b).filter((b) => clear[b] && !placed.has(b)) };
+}
+
 /** Matches list rows to blocks. One walking order rarely fits a whole sheet
  * that draws several halls, so after the best walk places what it can, the
  * rest is matched again with its own best walk. */
-function matchRows(blocks: CellBlock[], rows: BoothListRow[]) {
+function matchRows(blocks: CellBlock[], rows: BoothListRow[], named: ReadonlyMap<number, Unit>, refused: readonly number[]) {
   const walks: Array<{ walked: Walk; major: "x" | "y" }> = [];
   for (const major of ["y", "x"] as const) {
     for (const bandDirection of [-1, 1] as const) {
       for (const withinDirection of [-1, 1] as const) walks.push({ walked: walk(blocks, major, bandDirection, withinDirection), major });
     }
   }
-  const used = new Set<number>();
-  const assigned = new Map<number, Unit>();
+  const assigned = new Map(named);
+  const used = new Set([...refused, ...[...named.values()].flatMap((unit) => unit.blocks)]);
   const names: string[] = [];
   for (let pass = 0; pass < 4; pass += 1) {
     const remaining = rows.map((_, i) => i).filter((i) => !assigned.has(i));
@@ -291,6 +361,14 @@ function numberingBases(result: RecognitionResult, unit: Unit, entries: Entry[])
   // Every block of a row follows the same rule, so path k of each block is
   // combined, in both chain directions.
   const bases: Base[] = [];
+  const [first, second] = unit.blocks;
+  if (unit.blocks.length === 2 && !chainable(blocks, first, second, orientationOf(blocks[first]) === "vertical" ? "x" : "y")) {
+    // Two halves on opposite sides of the hall may each run their own way.
+    for (const [from, to] of [blockPathSets, [...blockPathSets].reverse()]) {
+      for (const start of from) for (const end of to) for (const form of FORMS) bases.push({ cells: [...start.cells, ...end.cells], entries, path: start.name, form });
+    }
+    return bases;
+  }
   const perBlock = Math.min(...blockPathSets.map((set) => set.length));
   for (let k = 0; k < perBlock; k += 1) {
     for (const reverseChain of unit.blocks.length > 1 ? [false, true] : [false]) {
@@ -394,7 +472,8 @@ function finalize(result: RecognitionResult, unit: Unit, hypotheses: Hypothesis[
   };
 }
 
-export type RowReport = { label: string; booths: number; blocks: number; numbering: string; confidence: number };
+/** `nameRead`: the row's name was read on the plan, not inferred from its booth count. */
+export type RowReport = { label: string; nameRead: boolean; booths: number; blocks: number; numbering: string; confidence: number };
 export type RecognitionDiagnostic = { kind: "notice"; message: string }
   | { kind: "missing-row" | "missing-slots"; label: string; codes: string[] };
 
@@ -411,7 +490,25 @@ export type LayoutReport = {
   missingRows: string[];
 };
 
-export type BuildOptions = { template?: string; boothList?: string };
+export type BuildOptions = {
+  template?: string;
+  boothList?: string;
+  /** Per block, how clearly each listed row's name was read beside it (0–1). */
+  names?: ReadonlyArray<ReadonlyMap<string, number>>;
+};
+
+/** The codes a row's booths may carry. When the plan shows more booths than
+ * the list names, the numbers the list skips, or stops short of, are printed
+ * there too; which reading holds is for the glyphs to say, because a crossed
+ * out cell looks like one booth too many as well. */
+function printedEntries(row: BoothListRow, count: number): Entry[][] {
+  const printed = printedCount(row);
+  if (count <= row.entries.length || printed > count + 2) return [row.entries];
+  const listed = new Map(row.entries.map((entry) => [entry.number, entry]));
+  const { digits } = row.entries[0];
+  const upTo = (highest: number) => Array.from({ length: highest }, (_, k) => listed.get(k + 1) ?? { code: `${row.prefix}${String(k + 1).padStart(digits, "0")}`, number: k + 1, digits });
+  return printed < row.entries[row.entries.length - 1].number ? [row.entries] : [...new Set([printed, count])].sort((a, b) => b - a).map(upTo);
+}
 
 export function buildLayout(result: RecognitionResult, options: BuildOptions = {}): LayoutReport {
   const warnings: string[] = [];
@@ -426,17 +523,18 @@ export function buildLayout(result: RecognitionResult, options: BuildOptions = {
   const usedBlocks = new Set<number>();
   const missingRows: string[] = [];
   let walkName: string | null = null;
-  type Job = { label: string; unit: Unit; entries: Entry[]; provisional: boolean };
+  type Job = { label: string; unit: Unit; entries: Entry[][]; provisional: boolean; nameRead: boolean };
   const jobs: Job[] = [];
 
   if (list && list.rows.length) {
-    const match = matchRows(blocks, list.rows);
+    const { matched: named, refused } = matchNames(blocks, list.rows, options.names ?? blocks.map(() => new Map()));
+    const match = matchRows(blocks, list.rows, named, refused);
     walkName = match.walkNames.join("；") || null;
     list.rows.forEach((row, rowIndex) => {
       const unit = match.assigned.get(rowIndex);
       if (!unit) { missingRows.push(row.label); diagnostics.push({ kind: "missing-row", label: row.label, codes: row.entries.map(entry => entry.code) }); return; }
       for (const b of unit.blocks) usedBlocks.add(b);
-      jobs.push({ label: row.label, unit, entries: row.entries, provisional: false });
+      jobs.push({ label: row.label, unit, entries: printedEntries(row, unit.count), provisional: false, nameRead: named.has(rowIndex) });
     });
     if (missingRows.length) warnings.push(`找不到攤位數相符的區塊：${missingRows.join("、")} 排。請在編輯器中手動新增。`);
   }
@@ -448,7 +546,7 @@ export function buildLayout(result: RecognitionResult, options: BuildOptions = {
     const label = `?${k + 1}`;
     const count = blocks[b].cells.length;
     const entries = Array.from({ length: count }, (_, n) => ({ code: `${label}-${String(n + 1).padStart(2, "0")}`, number: n + 1, digits: 2 }));
-    jobs.push({ label, unit: { blocks: [b], count }, entries, provisional: true });
+    jobs.push({ label, unit: { blocks: [b], count }, entries: [entries], provisional: true, nameRead: false });
   });
   if (list && leftovers.length) notice(`有 ${leftovers.length} 個區塊沒有對應到清單中的排，暫以 ?1、?2… 標示；可能是企業攤或辨識多出的格子。`);
 
@@ -456,10 +554,10 @@ export function buildLayout(result: RecognitionResult, options: BuildOptions = {
   // on their own evidence first; their answers teach one glyph prototype per
   // character, and every row is then aligned against those prototypes, which
   // also decides which code a short row is missing.
-  const bases = jobs.map((job) => numberingBases(result, job.unit, job.entries));
+  const bases = jobs.map((job) => job.entries.flatMap((entries) => numberingBases(result, job.unit, entries)));
   const firstReadings = jobs.map((job, k) => {
-    if (job.provisional || job.unit.count !== job.entries.length) return null;
-    const hypotheses = bases[k].map((base) => localHypothesis(result, base)).sort((a, b) => a.cost - b.cost);
+    if (job.provisional) return null;
+    const hypotheses = bases[k].filter((base) => base.cells.length === base.entries.length).map((base) => localHypothesis(result, base)).sort((a, b) => a.cost - b.cost);
     return hypotheses[0] ?? null;
   });
   const prototypes = learnPrototypes(firstReadings.filter((h): h is Hypothesis => h !== null).map((h) => ({ cells: h.cells.map((c) => result.glyphs[c]), texts: h.texts })));
@@ -467,7 +565,10 @@ export function buildLayout(result: RecognitionResult, options: BuildOptions = {
     const hypotheses = prototypes.size
       ? bases[k].map((base) => alignedHypothesis(result, base, prototypes))
       : bases[k].filter((base) => base.cells.length === base.entries.length).map((base) => localHypothesis(result, base));
-    return hypotheses.sort((a, b) => a.cost - b.cost);
+    hypotheses.sort((a, b) => a.cost - b.cost);
+    // Leaving a cell out always looks a little better; it has to be clearly so.
+    const complete = hypotheses.find((h) => h.cells.length === job.unit.count);
+    return complete && complete !== hypotheses[0] && complete.cost <= hypotheses[0].cost * 1.1 + .005 ? [complete, ...hypotheses.filter((h) => h !== complete)] : hypotheses;
   });
   // The map's own rule: the most common scheme among list rows, separately
   // for single lines and for rows that fold over several lines.
@@ -486,7 +587,7 @@ export function buildLayout(result: RecognitionResult, options: BuildOptions = {
     const hypotheses = ranked[k];
     if (!hypotheses.length) {
       missingRows.push(job.label);
-      diagnostics.push({ kind: "missing-row", label: job.label, codes: job.entries.map(entry => entry.code) });
+      diagnostics.push({ kind: "missing-row", label: job.label, codes: job.entries[0].map(entry => entry.code) });
       warnings.push(`找不到可編號的區塊：${job.label} 排。請在編輯器中手動新增。`);
       return;
     }
@@ -511,7 +612,10 @@ export function buildLayout(result: RecognitionResult, options: BuildOptions = {
         return { code: numbering.codes[n], rect: { x: cell.x, y: cell.y, width: cell.width, height: cell.height } };
       }),
     });
-    reports.push({ label: job.label, booths: numbering.cells.length, blocks: job.unit.blocks.length, numbering: numbering.description, confidence });
+    reports.push({ label: job.label, nameRead: job.nameRead, booths: numbering.cells.length, blocks: job.unit.blocks.length, numbering: numbering.description, confidence });
+    const listed = new Set(list?.rows.flatMap((row) => row.entries.map((entry) => entry.code)));
+    const unlisted = job.provisional ? [] : numbering.codes.filter((code) => !listed.has(code));
+    if (unlisted.length) notice(`${job.label} 排的 ${unlisted.join("、")} 不在攤位清單，依圖上的格子編號。`);
     if (numbering.dropped.length) {
       warnings.push(`${job.label} 排比清單少 ${numbering.dropped.length} 格，推定 ${numbering.dropped.join("、")} 未畫出或未辨識，請人工補上。`);
       diagnostics.push({ kind: "missing-slots", label: job.label, codes: numbering.dropped });

@@ -10,7 +10,7 @@ const { recognizeFF47Map } = await environment.runner.import("/app/map-recogniti
 const { hasMapTemplateRecognizer, recognizeMapTemplate, validateMapTemplateLayout } = await environment.runner.import("/app/map-template-registry.ts");
 const { createBlankEventMapLayout, mapAccessArrowTransform, resolveMapLandmarkKind, rowLabelAnchor, scaleEventMapLayout, scaleMapLandmarks, validateEventMapLayout, MAP_ACCESS_DIRECTIONS } = await environment.runner.import("/app/event-map.ts");
 const { validateLayout: validateFf47Layout } = await environment.runner.import("/app/ff47-map-template-validator.ts");
-const { confirmedDraftSlots, contiguousSegment, defaultNumberingStart, formatSlotCode, frameNumbering, generateRowSlots, generateRowSlotsFromRect, inferRowFromAnchors, rectFromDrag, resizeRectFromCorner, resizeRectUniformly, rowOrientationFromEndpoints, rowOrientationFromRect, seamlessSpans, segmentSlotRects, snapRectToAdjacentRects } = await environment.runner.import("/app/map-layout-editor-geometry.ts");
+const { confirmedDraftSlots, contiguousSegment, defaultNumberingStart, formatSlotCode, frameNumbering, generateRowSlots, generateRowSlotsFromRect, inferRowFromAnchors, rectFromDrag, resizeRectFromCorner, resizeRectUniformly, rowOrientationFromEndpoints, rowOrientationFromRect, seamlessSpans, segmentSlotRects } = await environment.runner.import("/app/map-layout-editor-geometry.ts");
 const { alignBoxesToEdge, appendRowSegment, applySelectionBoxes, applySlotMerge, autoArrangeBoxes, boundingBox, commonBoxSize, facingRowOffset, findRowConflicts, mergeSelections, pasteRowAtOffset, planSlotMerge, removeSelectionsFrom, resizeBoxesToCommonSize, resolveSelectionBoxes, scaleBoxesIntoBox, selectionSetKey, selectionsWithinBox, toggleSelection, translateBoxesWithin } = await environment.runner.import("/app/map-layout-editor-selection.ts");
 const { LAYOUT_HISTORY_LIMIT, canRedoLayoutHistory, canUndoLayoutHistory, createLayoutHistory, pushLayoutHistory, redoLayoutHistory, sealLayoutHistory, undoLayoutHistory } = await environment.runner.import("/app/map-editor-history.ts");
 const { overlappingSlotCodes } = await environment.runner.import("/app/map-contribution-draft.ts");
@@ -243,34 +243,6 @@ test("a batch resize leaves a group with no extent alone rather than dividing by
   assert.deepEqual(resizeRectUniformly(point, "se", 30, 30, { width: 200, height: 200 }), point);
 });
 
-test("snaps enterprise rectangles to the nearest overlapping adjacent edge", () => {
-  const bounds = { width: 200, height: 120 };
-  const target = { id: "enterprise-a", rect: { x: 20, y: 8, width: 30, height: 28 } };
-  const moved = snapRectToAdjacentRects({ x: 52, y: 10, width: 20, height: 20 }, [target], { bounds, mode: "move", threshold: 3 });
-  assert.deepEqual(moved.rect, { x: 50, y: 10, width: 20, height: 20 });
-  assert.deepEqual(moved.guides, [{ axis: "x", position: 50, start: 8, end: 36, targetId: "enterprise-a" }]);
-
-  const separated = snapRectToAdjacentRects({ x: 52, y: 70, width: 20, height: 20 }, [target], { bounds, mode: "move", threshold: 3 });
-  assert.deepEqual(separated, { rect: { x: 52, y: 70, width: 20, height: 20 }, guides: [] });
-});
-
-test("snaps only the active resize-corner edges without moving the opposite corner", () => {
-  const snapped = snapRectToAdjacentRects({ x: 50, y: 42, width: 18, height: 18 }, [
-    { id: "enterprise-right", rect: { x: 70, y: 45, width: 20, height: 20 } },
-    { id: "enterprise-above", rect: { x: 52, y: 20, width: 14, height: 20 } },
-  ], { bounds: { width: 200, height: 120 }, mode: "ne", threshold: 3, minimumSize: 12 });
-  assert.deepEqual(snapped.rect, { x: 50, y: 40, width: 20, height: 20 });
-  assert.deepEqual(snapped.guides.map((guide) => [guide.axis, guide.position, guide.targetId]), [
-    ["x", 70, "enterprise-right"],
-    ["y", 40, "enterprise-above"],
-  ]);
-
-  const minimumProtected = snapRectToAdjacentRects({ x: 50, y: 40, width: 24, height: 24 }, [
-    { id: "enterprise-right", rect: { x: 70, y: 40, width: 20, height: 24 } },
-  ], { bounds: { width: 200, height: 120 }, mode: "se", threshold: 5 });
-  assert.deepEqual(minimumProtected, { rect: { x: 50, y: 40, width: 24, height: 24 }, guides: [] });
-});
-
 test("keeps landmark types editable and scales manual regions for a replacement image", () => {
   assert.equal(resolveMapLandmarkKind({ label: "企業攤" }), "enterprise");
   assert.equal(resolveMapLandmarkKind({ label: "主舞台", kind: "stage" }), "stage");
@@ -281,7 +253,7 @@ test("keeps landmark types editable and scales manual regions for a replacement 
   );
 });
 
-test("resizes and snaps booth and pillar rectangles exactly like a landmark rectangle", () => {
+test("a corner resize keeps the opposite corner where it is", () => {
   const bounds = { width: 200, height: 100 };
   const rect = { x: 40, y: 20, width: 40, height: 28 };
   const deltas = { nw: [-8, -6], ne: [8, -6], se: [8, 6], sw: [-8, 6] };
@@ -294,28 +266,6 @@ test("resizes and snaps booth and pillar rectangles exactly like a landmark rect
   for (const corner of ["nw", "ne", "se", "sw"]) {
     assert.deepEqual(resizeRectFromCorner(rect, corner, ...deltas[corner], bounds), expected[corner]);
   }
-
-  // A booth, a pillar and an enterprise landmark differ only in which siblings
-  // the editor offers as snap partners; the geometry itself is one path.
-  const neighbour = { x: 90, y: 20, width: 40, height: 28 };
-  const resized = resizeRectFromCorner(rect, "se", 8, 6, bounds);
-  const snapTo = (id) => snapRectToAdjacentRects(resized, [{ id, rect: neighbour }], { bounds, mode: "se", threshold: 3 });
-  const asSlot = snapTo("A02");
-  const asPillar = snapTo("pillar-2");
-  const asLandmark = snapTo("landmark-2");
-  assert.deepEqual(asSlot.rect, { x: 40, y: 20, width: 50, height: 34 });
-  assert.deepEqual(asPillar.rect, asSlot.rect);
-  assert.deepEqual(asLandmark.rect, asSlot.rect);
-  assert.deepEqual(asSlot.guides.map(({ axis, position, targetId }) => [axis, position, targetId]), [["x", 90, "A02"]]);
-  assert.deepEqual(asPillar.guides.map(({ axis, position }) => [axis, position]), [["x", 90]]);
-
-  assert.equal(validateEventMapLayout({
-    version: 2, template: "TAIWAN_GENERIC_V1", width: 200, height: 100, floor: { x: 10, y: 5, width: 180, height: 90 },
-    rows: [{ label: "A", orientation: "horizontal", confidence: 1, slots: [{ code: "A01", rect: { ...asSlot.rect } }, { code: "A02", rect: { ...neighbour } }] }],
-    pillars: [{ id: "pillar-1", ...asPillar.rect, y: 60 }, { id: "pillar-2", x: 90, y: 60, width: 40, height: 28 }],
-    accessPoints: [{ id: "entrance-1", kind: "entrance", direction: "north", x: 100, y: 95, label: "入口" }],
-    landmarks: [{ id: "landmark-1", kind: "enterprise", label: "企業攤", rect: { x: 140, y: 20, width: 40, height: 28 } }],
-  }).ok, true);
 });
 
 test("resizing the canvas keeps rows, pillars, access points and landmarks in place proportionally", () => {

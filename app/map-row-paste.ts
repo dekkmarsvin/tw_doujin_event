@@ -97,7 +97,7 @@ export function rowPasteReport(segments: readonly PastedSegment[], layout: Event
     if (repeated) { errors.push({ line: segment.line, message: `${repeated.code} 已在第 ${codes.get(repeated.code)} 行。` }); continue; }
     for (const slot of result.row.slots) codes.set(slot.code, segment.line);
     rows.push(result.row);
-    reports.push({ label: segment.label, booths: result.row.slots.length, blocks: 1, numbering: `第 ${segment.line} 行 · ${segmentCodes(segment)}，從${SIDE_TEXT[segment.side]}端開始`, confidence: 1 });
+    reports.push({ nameRead: true, label: segment.label, booths: result.row.slots.length, blocks: 1, numbering: `第 ${segment.line} 行 · ${segmentCodes(segment)}，從${SIDE_TEXT[segment.side]}端開始`, confidence: 1 });
   }
   return {
     report: rows.length ? {

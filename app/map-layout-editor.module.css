@@ -52,21 +52,21 @@
 .canvasToolbar button:focus-visible { outline:3px solid #dfe8e3; outline-offset:2px; }
 .canvasToolbar button:disabled { color:#59626c; cursor:not-allowed; }
 .canvasToolbar output { min-width:44px; color:#202a35; text-align:center; font:800 calc(12px * var(--ui-font-scale,1)) var(--font-mono),ui-monospace,monospace; font-variant-numeric:tabular-nums; }
-.canvasViewport { min-width:0; min-height:0; overflow:hidden; padding:12px; overscroll-behavior:contain; }
-/* Sized in pixels from the fitted scale, so 100% is the whole map inside
-   the viewport. `margin:0 auto` centres it while it fits and collapses to
-   zero once it is wider, which keeps the left edge reachable. */
-.zoomSurface { margin:0 auto; background:#fff; overflow:hidden; }
+/* The map is placed inside by a transform. `clip` rather than `hidden`: a
+   hidden box still scrolls when something inside it takes focus. */
+.canvasViewport { position:relative; flex:1; min-width:0; min-height:0; overflow:clip; overscroll-behavior:contain; touch-action:none; user-select:none; }
+/* Handles sit outside the frame they belong to, which can be the sheet's own edge. */
+.zoomSurface,.zoomSurface>svg { overflow:visible; }
+.zoomSurface { position:absolute; top:0; left:0; transform-origin:0 0; }
 /* Scoped to the viewport, not to .canvas: the toolbar is inside .canvas too,
    and these rules stretched every button icon to fill its button and painted
    an opaque white block behind it. */
-.canvasViewport svg { display:block; width:100%; height:100%; background:#fff; touch-action:auto; user-select:none; }
-.canvasViewport svg.drawing { touch-action:none; }
+.canvasViewport svg { display:block; width:100%; height:100%; background:#fff; }
 .canvasViewport svg.drawing,.canvasViewport svg.drawing .editable { cursor:crosshair; }
 /* Panning is claimed on the capture phase, so the grab cursor has to win over
    the move and crosshair cursors the elements underneath still carry. */
-.canvasViewport svg.panReady,.canvasViewport svg.panReady .editable,.canvasViewport svg.panReady.drawing,.canvasViewport svg.panReady.drawing .editable { cursor:grab; }
-.canvasViewport svg.panning,.canvasViewport svg.panning .editable,.canvasViewport svg.panning.drawing,.canvasViewport svg.panning.drawing .editable { cursor:grabbing; }
+.canvasViewport.panReady,.canvasViewport.panReady svg.drawing,.canvasViewport.panReady .editable,.canvasViewport.panReady svg.drawing .editable { cursor:grab; }
+.canvasViewport.panning,.canvasViewport.panning svg.drawing,.canvasViewport.panning .editable,.canvasViewport.panning svg.drawing .editable { cursor:grabbing; }
 /* Tracing mode: the vector work becomes outlines so the plan underneath reads
    through it. Fills and printed codes are what hide the source lines and the
    numbers being copied, so both go; the geometry stays.
@@ -231,7 +231,6 @@
 .guidePanel { padding-bottom:12px; margin-bottom:12px; border-bottom:1px solid #d4dad5; }
 .guidePanel label { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
 .guidePanel input[type=checkbox] { height:auto; }
-.snapReadout { display:block; color:#225d71; padding:8px 0; font-size:14px; }
 
 .guideToolbar input[type=checkbox] { width:16px; height:16px; flex:none; padding:0; }
 .guideToolbar label { flex:none; white-space:nowrap; }
@@ -316,8 +315,7 @@
 .editorSurface button:focus-visible,.editorSurface select:focus-visible,.toolDropdown > summary:focus-visible { outline:2px solid #202a35; outline-offset:2px; }
 .editorSurface .quickToolsPrimary > button[aria-pressed=true] { background:#202a35; border-color:#202a35; color:#f9faf8; }
 
-/* Canvas Viewport & Floating HUDs (zero height push!) */
-.canvasViewport { flex:1; width:100%; height:100%; padding:18px; box-sizing:border-box; }
+/* Tool instructions float over the map; the status bar keeps one height. */
 .canvasHudTop { position:absolute; z-index:4; top:10px; left:12px; right:12px; display:flex; flex-direction:column; align-items:center; gap:6px; pointer-events:none; }
 .hudPill { pointer-events:auto; display:flex; flex-wrap:wrap; align-items:center; gap:8px; max-width:min(760px, 100%); padding:6px 12px; border:1px solid #cbd0ca; border-radius:999px; background:#f9faf8f5; box-shadow:0 4px 14px #202a3518; font-size:calc(12px * var(--ui-font-scale,1)); line-height:1.35; }
 .hudPill.placementStatus,.hudPill.areaStatus { border-color:#8fa899; background:#eef4f0f5; color:#26503c; }
@@ -325,11 +323,15 @@
 .hudPill button { min-height:26px!important; padding:2px 9px!important; border:1px solid #8fa899; border-radius:999px!important; background:#fff; color:inherit; font-size:calc(12px * var(--ui-font-scale,1))!important; font-weight:700; cursor:pointer; }
 .hudPill.overlapNotice button { border-color:#e2a79f; color:#9b352a; }
 
-.canvasHudBottom { position:absolute; z-index:4; bottom:12px; left:12px; display:flex; align-items:center; gap:4px; padding:4px 6px; border:1px solid #cbd0ca; border-radius:9px; background:#f9faf8f2; box-shadow:0 4px 14px #202a3514; }
-.canvasHudBottom button { display:inline-flex; flex:0 0 auto; align-items:center; justify-content:center; gap:4px; min-width:28px; height:28px; min-height:28px; padding:0 8px; border:1px solid #dfe3df; border-radius:6px; background:#fff; color:#202a35; font-size:calc(12px * var(--ui-font-scale,1)); font-weight:700; white-space:nowrap; cursor:pointer; }
-.canvasHudBottom button svg { width:14px; height:14px; }
-.canvasHudBottom output { min-width:42px; text-align:center; font:800 calc(12px * var(--ui-font-scale,1)) var(--font-mono),ui-monospace,monospace; font-variant-numeric:tabular-nums; }
-.canvasHudBottom .precisePicker { max-width:156px; height:28px; min-height:28px; margin:0 0 0 4px; padding:0 6px; font-size:calc(12px * var(--ui-font-scale,1)); border:1px solid #dfe3df; border-radius:6px; background:#fff; color:#202a35; }
+.canvasStatus { display:flex; flex:0 0 auto; align-items:center; gap:4px; height:calc(28px * var(--ui-font-scale,1) + 12px); padding:0 12px; border-top:1px solid #dfe3df; background:#f9faf8; white-space:nowrap; }
+.canvasStatus button { display:inline-flex; flex:0 0 auto; align-items:center; justify-content:center; gap:4px; min-width:28px; height:28px; min-height:28px; padding:0 8px; border:1px solid #dfe3df; border-radius:6px; background:#fff; color:#202a35; font-size:calc(12px * var(--ui-font-scale,1)); font-weight:700; white-space:nowrap; cursor:pointer; }
+.canvasStatus button svg { width:14px; height:14px; }
+.canvasStatus output { min-width:42px; text-align:center; font:800 calc(12px * var(--ui-font-scale,1)) var(--font-mono),ui-monospace,monospace; font-variant-numeric:tabular-nums; }
+.canvasStatus .precisePicker { max-width:156px; height:28px; min-height:28px; margin:0 0 0 4px; padding:0 6px; font-size:calc(12px * var(--ui-font-scale,1)); border:1px solid #dfe3df; border-radius:6px; background:#fff; color:#202a35; }
+
+.statusMessage { flex:1 1 0; min-width:0; padding:0 8px; overflow:hidden; text-overflow:ellipsis; color:#225d71; text-align:right; font-size:calc(12px * var(--ui-font-scale,1)); font-variant-numeric:tabular-nums; }
+.canvasStatus .statusWarning { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; color:#9b352a; font-size:calc(12px * var(--ui-font-scale,1)); font-weight:700; }
+.canvasStatus button.statusWarning { flex:0 0 auto; border-color:#e2a79f; background:#fff5f3; }
 
 /* Empty Map Starting Card inside Editor Surface */
 .emptyCanvasShell { flex:1; display:grid; place-items:center; padding:24px; background:#f2f0e8; }

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type Ref, type ReactNode } from "react";
+import { useEffectEvent, useLayoutEffect, useRef, useState, type Ref, type ReactNode } from "react";
 import { UiIcon } from "./ui-icons";
 import styles from "./map-layout-editor.module.css";
 
@@ -16,6 +16,7 @@ export function MapEditorSurface({
   nextAction,
   save,
   saveButtonRef,
+  onCanvasMoved,
 }: {
   children: ReactNode;
   overlay?: ReactNode;
@@ -25,41 +26,35 @@ export function MapEditorSurface({
   nextAction?: ReactNode;
   save?: MapEditorSave;
   saveButtonRef?: Ref<HTMLButtonElement>;
+  /** Opening or leaving the full window moves the canvas on the screen; this
+   * says by how much, so the map can stay where the user was looking. */
+  onCanvasMoved?: (x: number, y: number) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
   const wasExpanded = useRef(false);
-  const viewCenter = useRef<{ x: number; y: number } | null>(null);
+  const canvasBox = () => dialog.current?.querySelector("#map-layout-editor-canvas")?.getBoundingClientRect();
+  const leftFrom = useRef<DOMRect | undefined>(undefined);
   const changeExpanded = (next: boolean) => {
-    const viewport = dialog.current?.querySelector<HTMLElement>("#map-layout-editor-canvas");
-    const svg = viewport?.querySelector("svg");
-    if (viewport && svg) {
-      const frame = svg.getBoundingClientRect(), area = viewport.getBoundingClientRect(), css = getComputedStyle(viewport);
-      const left = parseFloat(css.paddingLeft), right = parseFloat(css.paddingRight), top = parseFloat(css.paddingTop), bottom = parseFloat(css.paddingBottom);
-      viewCenter.current = frame.width && frame.height ? { x: (area.left + left + (viewport.clientWidth - left - right) / 2 - frame.left) / frame.width, y: (area.top + top + (viewport.clientHeight - top - bottom) / 2 - frame.top) / frame.height } : null;
-    }
+    leftFrom.current = canvasBox();
     setExpanded(next);
   };
+  const canvasMoved = useEffectEvent(() => {
+    const from = leftFrom.current, to = canvasBox();
+    if (from && to) onCanvasMoved?.(from.left - to.left, from.top - to.top);
+  });
   useLayoutEffect(() => {
     const node = dialog.current;
     if (!node || wasExpanded.current === expanded) return;
-    const viewport = node.querySelector<HTMLElement>("#map-layout-editor-canvas");
+    const overflow = document.body.style.overflow;
+    if (expanded) document.body.style.overflow = "hidden";
     node.close();
     if (expanded) node.showModal(); else node.show();
     wasExpanded.current = expanded;
     toggle.current?.focus({ preventScroll: true });
-    let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => {
-      const svg = viewport?.querySelector("svg"), center = viewCenter.current;
-      if (!viewport || !svg || !center) return;
-      const bounds = svg.getBoundingClientRect(), area = viewport.getBoundingClientRect(), css = getComputedStyle(viewport);
-      const left = parseFloat(css.paddingLeft), right = parseFloat(css.paddingRight), top = parseFloat(css.paddingTop), bottom = parseFloat(css.paddingBottom);
-      viewport.scrollLeft += bounds.left + center.x * bounds.width - (area.left + left + (viewport.clientWidth - left - right) / 2);
-      viewport.scrollTop += bounds.top + center.y * bounds.height - (area.top + top + (viewport.clientHeight - top - bottom) / 2);
-    }); });
-    const overflow = document.body.style.overflow;
-    if (expanded) document.body.style.overflow = "hidden";
-    return () => { cancelAnimationFrame(frame); document.body.style.overflow = overflow; };
+    canvasMoved();
+    return () => { document.body.style.overflow = overflow; };
   }, [expanded]);
   return <dialog ref={dialog} open className={`${styles.editorSurface} ${expanded ? styles.expanded : ""}`} aria-label="地圖編輯工作區" aria-modal={expanded || undefined} onCancel={event => { event.preventDefault(); if (!overlay) changeExpanded(false); }}>
     <div className={styles.surfaceHeader} inert={Boolean(overlay) || undefined}>

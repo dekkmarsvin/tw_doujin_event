@@ -236,6 +236,9 @@ try {
   const listedCards = () => listed.locator("article").count();
   const toEnd = () => listed.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
   assert.equal(await listedCards(), 25);
+  // The page scrolls to its saved position once, just after it is ready, and
+  // records it; scrolling earlier than that would be undone.
+  await listed.waitForFunction(() => history.state?.catalogBrowse);
   await toEnd(); await listed.waitForFunction(() => document.querySelectorAll("article").length > 25);
   assert.equal(await listedCards(), 49, "one batch per arrival at the end");
   await toEnd(); await listed.waitForFunction(() => document.querySelectorAll("article").length === 60);

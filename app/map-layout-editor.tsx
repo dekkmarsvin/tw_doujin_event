@@ -2,7 +2,7 @@
 
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref, type ChangeEvent, type FocusEvent, type KeyboardEvent, type PointerEvent } from "react";
 import { resolveMapLandmarkKind, scaleEventMapLayout, MAP_ACCESS_DIRECTIONS, MAP_ACCESS_KINDS, MAP_AREA_COLORS, MAP_SERVICE_POINT_KINDS, MAP_SERVICE_POINT_LABEL_LIMIT, type MapAccessKind, type MapAreaColor, type MapPoint, type MapServicePoint, type MapServicePointKind, type BoothRow, type BoothSlot, type EventMapLayout, type MapAccessDirection, type MapLandmarkKind, type MapOrientation, type MapRect, type MapRowLabelSide } from "./event-map";
-import { clamp, confirmedDraftSlots, contiguousSegment, defaultNumberingStart, formatSlotCode, frameNumbering, generateRowSlots, generateRowSlotsFromRect, inferRowFromAnchors, rectFromDrag, resizeRectFromCorner, resizeRectUniformly, rowOrientationFromEndpoints, segmentSlotRects, snapRectToAdjacentRects, type ResizeCorner, type RowAnchor, type RowDefinition, type RowDraft, type RowFrameDefinition, type RowNumberingStart, type SnapGuide } from "./map-layout-editor-geometry";
+import { clamp, confirmedDraftSlots, contiguousSegment, defaultNumberingStart, formatSlotCode, frameNumbering, generateRowSlots, generateRowSlotsFromRect, inferRowFromAnchors, rectFromDrag, resizeHandles, resizeRectFromCorner, resizeRectUniformly, rowOrientationFromEndpoints, segmentSlotRects, snapRect, type ResizeCorner, type RowAnchor, type RowDefinition, type RowDraft, type RowFrameDefinition, type RowNumberingStart, type SnapGuide, type SnapTarget } from "./map-layout-editor-geometry";
 import { alignBoxesToEdge, isPointSelection, appendRowSegment, applySelectionBoxes, applySlotMerge, autoArrangeBoxes, boundingBox, boxFor, mergeSelections, planSelectedSegmentEdges, planSlotMerge, rectFor, removeSelectionsFrom, resolveSelectionBoxes, scaleBoxesIntoBox, selectionKey, selectionSetKey, selectionsWithinBox, slotSelections, snapTargetsOutsideSelection, toggleSelection, translateBoxesWithin, type AlignEdge, type Selection } from "./map-layout-editor-selection";
 import { overlappingSlotCodes } from "./map-contribution-draft";
 import { arcThroughPoints, assignShapeBox, circleThroughPoints, cloneShape, isSimplePolygon, polygonBounds, shapeInterior, type MapShape } from "./map-shape-geometry";
@@ -12,12 +12,13 @@ import { MapNoteDrawing, MapPathDrawing } from "./map-annotation-drawing";
 import type { MapBoothScope } from "./map-booth-coverage";
 import { MapBoothList } from "./map-booth-list";
 import MapRecognitionPanel from "./map-recognition-panel";
+import { centerMapView, fitMapView, keepMapReachable, wheelZoomFactor, zoomMapView, type MapView } from "./map-editor-view";
 import { canRedoLayoutHistory, canUndoLayoutHistory, createLayoutHistory, pushLayoutHistory, redoLayoutHistory, sealLayoutHistory, undoLayoutHistory, type LayoutHistory } from "./map-editor-history";
 import { EMPTY_MAP_AUTHORING, MAX_MAP_GUIDES, scaleMapAuthoringState, type MapAuthoringState, type MapGuide } from "./map-authoring-state";
 import { DEFAULT_BACKGROUND_OPACITY, NUDGE_STEPS, mapEditorPreferenceStorage, readMapEditorPreferences, saveMapEditorPreferences, type MapEditorPreferences } from "./map-editor-preferences";
 import { editSegmentFrame, replaceSegment, segmentCodeRange, segmentNaming, type SegmentNaming } from "./map-segment-edit";
 import { UiIcon } from "./ui-icons";
-import { FACILITY_TOOLS, PLACEMENT_LABELS, isAreaFacilityTool, isPointFacilityTool, resolveFacilityPlacement, type FacilityTool, type PlacementTool } from "./map-placement-tool";
+import { DRAG_THRESHOLD_PX, FACILITY_TOOLS, PLACEMENT_LABELS, isAreaFacilityTool, isPointFacilityTool, resolveFacilityPlacement, type FacilityTool, type PlacementTool } from "./map-placement-tool";
 import { MapAccessBadge, MapMarkerText, MapServiceBadge, MapSpaceMarkDrawing } from "./map-marker-icons";
 import { MAP_FACILITY_TYPE_LABELS } from "./map-facility-directory";
 import { MAP_SPACE_MARK_KINDS, MAP_SPACE_MARK_LABELS, type MapSpaceMarkKind } from "./event-map";
@@ -39,7 +40,7 @@ type GestureState = {
   startY: number;
 };
 
-type MoveDragState = GestureState & { mode: "move" };
+type MoveDragState = GestureState & { mode: "move"; pressed: Selection };
 type ResizeDragState = GestureState & { mode: "resize"; corner: ResizeCorner; originBounds: MapRect };
 /** A rubber band selects rather than edits, so it carries no boxes and never
  * reaches `commit`. `base` is the selection to merge into when Shift is held. */
@@ -48,7 +49,7 @@ type SlotDrawDragState = { mode: "draw-slot"; pointerId: number; startX: number;
 type FacilityDrawState = { mode: "place-facility"; tool: FacilityTool; pointerId: number; startX: number; startY: number; clientX: number; clientY: number };
 type GuideDrawState = { mode: "place-guide"; axis: MapGuide["axis"]; pointerId: number; startX: number; startY: number; clientX: number; clientY: number };
 type GuideDragState = { mode: "move-guide"; pointerId: number; guide: MapGuide; startX: number; startY: number };
-type PanDragState = { mode: "pan"; pointerId: number; clientX: number; clientY: number; scrollLeft: number; scrollTop: number };
+type PanDragState = { mode: "pan"; pointerId: number; clientX: number; clientY: number; view: MapView };
 /** Drawing and adjusting the rectangle a row segment is about to be cut from.
  * Neither touches the layout, so neither records a history step: only pressing
  * the confirm button places booths, and that is the one step undo goes back to. */
@@ -111,7 +112,15 @@ type RowFormState = {
   numberPadding: string;
   orientation: MapOrientation;
   numberingStart: RowNumberingStart;
+  /** Set once someone picks a direction or a numbering end. Until then each
+   * frame runs along its own long side. */
+  directionChosen: boolean;
 };
+
+/** The direction a frame is cut in: the one that was picked, or its long side. */
+function frameDirection(form: RowFormState, frame: MapRect) {
+  return form.directionChosen ? { orientation: form.orientation, numberingStart: form.numberingStart } : frameNumbering(form, frame);
+}
 
 const NUMBERING_STARTS: Record<MapOrientation, { value: RowNumberingStart; label: string }[]> = {
   vertical: [{ value: "top", label: "上 → 下" }, { value: "bottom", label: "下 → 上" }],
@@ -143,6 +152,7 @@ function blankRowForm(layout: EventMapLayout): RowFormState {
     numberPadding: "2",
     orientation: "vertical",
     numberingStart: "top",
+    directionChosen: false,
   };
 }
 
@@ -195,14 +205,12 @@ function initialSlotCode(layout: EventMapLayout, rowLabel: string) {
   return nextSlotCode(`${rowLabel || "NEW"}00`, taken);
 }
 
-/* 100% is the whole map inside the viewport, not the map stretched to the
- * viewport's width. Reading it as a width made the height fall out of the
- * layout's proportions, so a map that was not as wide as the viewport is
- * always overflowed downwards and the smallest possible view still scrolled. */
-const MIN_EDITOR_ZOOM = 1;
+/* 100% is the whole map inside the canvas, as it was when the map was opened
+ * or last reset. */
+const MIN_EDITOR_ZOOM = .5;
 const MAX_EDITOR_ZOOM = 8;
 const EDITOR_ZOOM_STEP = .5;
-const SNAP_THRESHOLD_PX = 8;
+const SNAP_THRESHOLD_PX = 4;
 const ACCESS_DIRECTION_LABELS: Record<MapAccessDirection, string> = { north: "向北", south: "向南", east: "向東", west: "向西" };
 // The name a new doorway starts with; the type list says 出入兩用 for the last
 // kind, but on the map a doorway used both ways is simply called 出入口.
@@ -293,8 +301,6 @@ export default function MapLayoutEditor({ layout, title, headerTabs, planMenu, n
     setFocusedNonce(focusNonce);
     if (focusMatch) setSelections([focusMatch]);
   }
-  const [zoom, setZoom] = useState(MIN_EDITOR_ZOOM);
-  const [layoutUnitsPerPixel, setLayoutUnitsPerPixel] = useState(layout.width / 800);
   const [snapGuides, setSnapGuides] = useState<SnapGuide[]>([]);
   const [rowForm, setRowForm] = useState<RowFormState | null>(null);
   const [slotDrawForm, setSlotDrawForm] = useState<SlotDrawFormState | null>(null);
@@ -373,48 +379,56 @@ export default function MapLayoutEditor({ layout, title, headerTabs, planMenu, n
   const copyCountValid = !!copyDraft && !copyLimit && Number.isInteger(Number(copyDraft.count)) && Number(copyDraft.count) >= 1 && Number(copyDraft.count) <= 100;
   const hasActiveInspector = !!(selections.length || rowForm || slotDrawForm || shapeTool || selectedGuide || selectedAreaRegion || copyDraft || ["areas", "guides", "background"].includes(toolGroup ?? ""));
   const drag = useRef<DragState | null>(null);
+  /** The press the current gesture began with. It stays a click until the
+   * pointer has moved far enough, so selecting something never nudges it. */
+  const press = useRef({ x: 0, y: 0, dragged: false });
+  const snapTargets = useRef<SnapTarget[] | null>(null);
   const editorRef = useRef<HTMLElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
-  const zoomAnchor = useRef<MapPoint | null>(null);
+  const surfaceRef = useRef<HTMLDivElement | null>(null);
 
-  /* The space a map has to fit into. Measured rather than assumed because the
-   * fitted scale below is what "100%" means, and a layout effect so the first
-   * paint already has it. */
-  const [viewportBox, setViewportBox] = useState({ width: 0, height: 0 });
+  /** Where the map sits. Held in a ref and written straight to the element, so
+   * panning does not draw several hundred booths again; the state carries only
+   * the scale, which the drawing does depend on. Nothing here follows the
+   * canvas size: the map stays put when a panel or the full window opens. */
+  const viewRef = useRef<MapView | null>(null);
+  const [fitScale, setFitScale] = useState(0);
+  /** Screen pixels per layout unit. Zero until the canvas has a size. */
+  const [renderScale, setRenderScale] = useState(0);
+  const layoutUnitsPerPixel = renderScale > 0 ? 1 / renderScale : layout.width / 800;
+  const zoom = fitScale > 0 ? renderScale / fitScale : 1;
+  const canvasSize = () => ({ width: viewportRef.current?.clientWidth ?? 0, height: viewportRef.current?.clientHeight ?? 0 });
+  const placeSurface = () => {
+    if (viewRef.current && surfaceRef.current) surfaceRef.current.style.transform = `translate(${viewRef.current.x}px, ${viewRef.current.y}px)`;
+  };
+  const showView = (next: MapView) => {
+    const rescaled = next.scale !== viewRef.current?.scale;
+    viewRef.current = keepMapReachable(next, layout, canvasSize());
+    // A new scale is placed together with the map it resizes, one commit later.
+    if (rescaled) setRenderScale(next.scale); else placeSurface();
+  };
+  const fitView = () => {
+    const canvas = canvasSize();
+    if (!canvas.width || !canvas.height) return;
+    const view = fitMapView(layout, canvas);
+    setFitScale(view.scale);
+    showView(view);
+  };
+  useLayoutEffect(placeSurface, [renderScale]);
+  // A new sheet is fitted, and so is a canvas that had no size when the editor
+  // opened behind another panel. Any later size only keeps the map reachable.
+  const followCanvas = useEffectEvent(() => { if (viewRef.current) showView(viewRef.current); else fitView(); });
   useLayoutEffect(() => {
     const viewport = viewportRef.current;
     if (!viewport) return;
-    const measure = () => {
-      const style = getComputedStyle(viewport);
-      const horizontal = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
-      const vertical = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
-      const width = Math.max(0, viewport.clientWidth - horizontal);
-      const height = Math.max(0, viewport.clientHeight - vertical);
-      // Panning uses scroll offsets without visible scrollbars, so zooming
-      // cannot change the available box. Ignore unchanged measurements.
-      setViewportBox((current) => current.width === width && current.height === height ? current : { width, height });
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
+    viewRef.current = null;
+    const follow = () => followCanvas();
+    follow();
+    const observer = new ResizeObserver(follow);
     observer.observe(viewport);
     return () => observer.disconnect();
-  }, []);
-
-  /** Screen pixels per layout unit: the scale that puts the whole map inside
-   * the viewport, times the chosen zoom. Zero until the viewport is measured. */
-  const fitScale = viewportBox.width > 0 && viewportBox.height > 0
-    ? Math.min(viewportBox.width / layout.width, viewportBox.height / layout.height)
-    : 0;
-  const renderScale = fitScale * zoom;
-  useLayoutEffect(() => {
-    const viewport = viewportRef.current, svg = svgRef.current, anchor = zoomAnchor.current;
-    if (!viewport || !svg || !anchor) return;
-    zoomAnchor.current = null;
-    const map = svg.getBoundingClientRect(), box = viewport.getBoundingClientRect();
-    viewport.scrollLeft += map.left + anchor.x * renderScale - (box.left + viewport.clientWidth / 2);
-    viewport.scrollTop += map.top + anchor.y * renderScale - (box.top + viewport.clientHeight / 2);
-  }, [renderScale]);
+  }, [layout.width, layout.height]);
   const rowLabels = useMemo(() => layoutMapMarkerLabels(layout, { screenScale: renderScale, fontScale: 1 }), [layout, renderScale]);
   const copiedRowLabels = copyPreview?.ok ? layoutMapMarkerLabels({ ...layout, rows: [...layout.rows, ...copyPreview.rows] }, { screenScale: renderScale, fontScale: 1 }) : new Map<string, MapMarkerLabel>();
   const renderRowLabel = (row: BoothRow, labels = rowLabels) => {
@@ -422,19 +436,6 @@ export default function MapLayoutEditor({ layout, title, headerTabs, planMenu, n
     const label = labels.get(mapMarkerLabelKey("row", row.label));
     return label && <g key={`label:${row.label}`} data-row-label={row.label} transform={`translate(${label.x} ${label.y}) scale(${1 / renderScale})`} aria-hidden="true"><text className={styles.rowLabel} x={label.dx} y={label.dy} style={{ fontSize: label.fontPx, textAnchor: label.anchor, dominantBaseline: "central" }}>{row.label}</text></g>;
   };
-
-  useEffect(() => {
-    const svg = svgRef.current;
-    if (!svg) return;
-    const updateScale = () => {
-      const renderedWidth = svg.getBoundingClientRect().width;
-      if (renderedWidth > 0) setLayoutUnitsPerPixel(layout.width / renderedWidth);
-    };
-    updateScale();
-    const observer = new ResizeObserver(updateScale);
-    observer.observe(svg);
-    return () => observer.disconnect();
-  }, [layout.width]);
 
   /** Every layout mutation goes through here, which is therefore also where a
    * history step is recorded. `coalesceKey` marks pushes that belong to one
@@ -462,41 +463,40 @@ export default function MapLayoutEditor({ layout, title, headerTabs, planMenu, n
     setSelectedGuideId(null);
   };
 
+  /** The row form before and after each drawn segment, by the layout it made,
+   * so undoing a segment also takes its numbers back. */
+  const drawnForms = useRef(new WeakMap<EventMapLayout, { before: RowFormState; after: RowFormState }>());
+
   // Indices in a selection do not survive a step that added or removed
-  // elements, so undo and redo drop the selection rather than risk pointing the
-  // inspector at a different booth than the one that is highlighted. Anchors go
-  // with it: a step that resized the canvas moved them, and undoing restores
-  // the layout snapshot without restoring where they were marked.
-  const endAnchorRun = () => {
+  // elements, so the selection is dropped then rather than risk pointing the
+  // inspector at a different booth. A step that only moved things keeps it.
+  // Anchors always go: a step that resized the canvas moved them, and undoing
+  // restores the layout without restoring where they were marked.
+  const restoreHistory = (next: LayoutHistory<EditorSnapshot>, form?: RowFormState) => {
+    if (next === history) return;
+    const restored = next.present.layout;
+    const sameElements = layout.rows.length === restored.rows.length && layout.rows.every((row, index) => row.slots.length === restored.rows[index].slots.length)
+      && (["pillars", "accessPoints", "servicePoints", "landmarks", "spaceMarks", "notes", "paths"] as const).every((key) => (layout[key]?.length ?? 0) === (restored[key]?.length ?? 0));
+    setHistory(next);
+    if (!sameElements) { setSelections([]); setActiveSegment(null); }
     setSelectedGuideId(null);
     setGuidePreview(null);
-    setSelections([]);
     setAnchors((current) => current && []);
     setDraftRow(null);
     setSlotDraftRect(null);
     setRowFrame(null);
-    setActiveSegment(null);
     setSegmentForm(null);
     setShapeTool(null);
     setShapeDraft([]);
     setPathTool(false);
     setPathDraft([]);
+    if (form) setRowForm((current) => current && form);
+    onChange(restored, next.present.authoring);
   };
-
-  const undo = () => {
-    const next = undoLayoutHistory(history);
-    if (next === history) return;
-    setHistory(next);
-    endAnchorRun();
-    onChange(next.present.layout, next.present.authoring);
-  };
-
+  const undo = () => restoreHistory(undoLayoutHistory(history), drawnForms.current.get(layout)?.before);
   const redo = () => {
     const next = redoLayoutHistory(history);
-    if (next === history) return;
-    setHistory(next);
-    endAnchorRun();
-    onChange(next.present.layout, next.present.authoring);
+    restoreHistory(next, drawnForms.current.get(next.present.layout)?.after);
   };
 
   const cancelPlacement = () => {
@@ -642,20 +642,8 @@ export default function MapLayoutEditor({ layout, title, headerTabs, planMenu, n
     onChange(scaled.layout, scaled.authoring);
   };
 
-  /** Where the canvas sat when the gesture began.
-   *
-   * A pointer position only means something next to the rectangle it was
-   * measured against, and a drag compares every move with a start recorded at
-   * pointer-down. Re-measuring each frame silently changes that basis when
-   * anything moves the canvas: dragging a copied column over the row it came
-   * from raises the overlap notice above the canvas, which pushed the SVG down
-   * 96px and threw the booths 160 units the other way in a single frame, then
-   * again when the notice grew a line. Measured once per gesture, the notice
-   * can appear, grow and go without touching the drag. */
-  const gestureFrame = useRef<DOMRect | null>(null);
-
   const pointIn = (element: SVGSVGElement, event: { clientX: number; clientY: number }) => {
-    const bounds = gestureFrame.current ?? element.getBoundingClientRect();
+    const bounds = element.getBoundingClientRect();
     return {
       x: (event.clientX - bounds.left) * layout.width / bounds.width,
       y: (event.clientY - bounds.top) * layout.height / bounds.height,
@@ -766,7 +754,7 @@ export default function MapLayoutEditor({ layout, title, headerTabs, planMenu, n
     setGuideTool(guideTool === axis ? null : axis);
   };
 
-  const startGuidePlacement = (event: PointerEvent<SVGElement>, svg: SVGSVGElement) => {
+  const startGuidePlacement = (event: PointerEvent<Element>, svg: SVGSVGElement) => {
     if (!guideTool || event.button !== 0) return;
     event.preventDefault(); event.stopPropagation();
     const point = pointIn(svg, event);
@@ -786,7 +774,7 @@ export default function MapLayoutEditor({ layout, title, headerTabs, planMenu, n
     drag.current = { mode: "move-guide", pointerId: event.pointerId, guide, startX: point.x, startY: point.y };
   };
 
-  const startFacilityPlacement = (event: PointerEvent<SVGElement>, svg: SVGSVGElement) => {
+  const startFacilityPlacement = (event: PointerEvent<Element>, svg: SVGSVGElement) => {
     if (!facilityTool || event.button !== 0) return;
     event.preventDefault();
     event.stopPropagation();
@@ -797,34 +785,38 @@ export default function MapLayoutEditor({ layout, title, headerTabs, planMenu, n
     setFacilityDraft(resolveFacilityPlacement(facilityTool, point, point, { x: 0, y: 0 }, layout));
   };
 
-  const snap = (rect: MapRect, mode: "move" | ResizeCorner, altKey: boolean, excluded: readonly Selection[] = []) => {
-    const result = snappingEnabled && !altKey ? snapRectToAdjacentRects(rect, snapTargetsOutsideSelection(layout, excluded), {
-      bounds: layout, mode, threshold: SNAP_THRESHOLD_PX * layoutUnitsPerPixel,
-      minimumSize: Math.min(.5, rect.width, rect.height), manualGuides: authoring.guides,
+  const snap = (rect: MapRect, mode: "move" | "draw" | ResizeCorner, altKey: boolean, excluded: readonly Selection[] = []) => {
+    // What is moving never changes during a gesture, so neither do its targets.
+    snapTargets.current ??= snapTargetsOutsideSelection(layout, excluded);
+    const result = snappingEnabled && !altKey ? snapRect(rect, snapTargets.current, {
+      bounds: layout, mode, threshold: SNAP_THRESHOLD_PX * layoutUnitsPerPixel, manualGuides: authoring.guides,
     }) : { rect, guides: [] };
     setSnapGuides(result.guides);
     return result.rect;
   };
 
-  const drawRect = (active: { startX: number; startY: number }, point: { x: number; y: number }, altKey: boolean) => {
-    const start = snap({ x: active.startX, y: active.startY, width: 0, height: 0 }, "move", altKey);
-    const corner: ResizeCorner = point.x >= start.x ? point.y >= start.y ? "se" : "ne" : point.y >= start.y ? "sw" : "nw";
-    return snap(rectFromDrag(start, point, layout), corner, altKey);
+  /** The frame between the press and the pointer. Null until it has an extent
+   * of its own: snapping must not turn a click into a small box. */
+  const drawnRect = (active: { startX: number; startY: number }, point: { x: number; y: number }, altKey: boolean) => {
+    const rect = rectFromDrag({ x: active.startX, y: active.startY }, point, layout);
+    const minimum = 3 * layoutUnitsPerPixel;
+    if (press.current.dragged && rect.width >= minimum && rect.height >= minimum) return snap(rect, "draw", altKey);
+    setSnapGuides([]);
+    return null;
   };
 
   const facilityRect = (active: FacilityDrawState, event: PointerEvent<SVGSVGElement>, point: { x: number; y: number }) => {
     const delta = { x: event.clientX - active.clientX, y: event.clientY - active.clientY };
     const rect = resolveFacilityPlacement(active.tool, { x: active.startX, y: active.startY }, point, delta, layout);
     if (!rect) { setSnapGuides([]); return null; }
-    return Math.hypot(delta.x, delta.y) < 3 ? snap(rect, "move", event.altKey) : drawRect(active, point, event.altKey);
+    return snap(rect, Math.hypot(delta.x, delta.y) < DRAG_THRESHOLD_PX ? "move" : "draw", event.altKey);
   };
 
-  const placeManualSlot = (rect: MapRect) => {
+  const placeManualSlot = (rect: MapRect | null) => {
     const form = slotDrawForm;
     if (!form) return;
-    const minimum = 3 * layoutUnitsPerPixel;
-    if (rect.width < minimum || rect.height < minimum) {
-      setRowErrors(["請拖曳出攤位外框；寬與高都必須大於 3 px。"]);
+    if (!rect) {
+      setRowErrors(["請按住並拖曳出攤位外框。"]);
       return;
     }
     const label = form.rowLabel.trim();
@@ -850,7 +842,7 @@ export default function MapLayoutEditor({ layout, title, headerTabs, planMenu, n
     setSlotDrawForm({ ...form, rowLabel: label, code: nextSlotCode(code, taken), orientation: segment.orientation });
   };
 
-  const startSlotDraw = (event: PointerEvent<SVGElement>, svg: SVGSVGElement) => {
+  const startSlotDraw = (event: PointerEvent<Element>, svg: SVGSVGElement) => {
     const form = slotDrawForm;
     if (!form) return;
     if (!form.rowLabel.trim() || !form.code.trim()) {
@@ -864,14 +856,13 @@ export default function MapLayoutEditor({ layout, title, headerTabs, planMenu, n
     svg.focus({ preventScroll: true });
     setSelections([]);
     setRowErrors([]);
-    setSlotDraftRect({ x: point.x, y: point.y, width: 0, height: 0 });
     drag.current = { mode: "draw-slot", pointerId: event.pointerId, startX: point.x, startY: point.y };
   };
 
-  /** A press on blank paper while the row panel is open draws the next segment.
+  /** Any press while the row panel is open draws the next segment.
    * The label is asked for first because releasing the pointer places booths:
    * there is no second press to catch a missing one. */
-  const startRowFrameDraw = (event: PointerEvent<SVGElement>, svg: SVGSVGElement) => {
+  const startRowFrameDraw = (event: PointerEvent<Element>, svg: SVGSVGElement) => {
     if (!rowForm?.label.trim()) {
       setRowErrors(["請先填寫排標籤。"]);
       return;
@@ -886,11 +877,10 @@ export default function MapLayoutEditor({ layout, title, headerTabs, planMenu, n
     setSegmentForm(null);
     setRowErrors([]);
     setSnapGuides([]);
-    setRowFrame({ x: point.x, y: point.y, width: 0, height: 0 });
     drag.current = { mode: "draw-row", pointerId: event.pointerId, startX: point.x, startY: point.y };
   };
 
-  const startRowFrameResize = (event: PointerEvent<SVGElement>, svg: SVGSVGElement, corner: ResizeCorner, frame: MapRect) => {
+  const startRowFrameResize = (event: PointerEvent<Element>, svg: SVGSVGElement, corner: ResizeCorner, frame: MapRect) => {
     const point = pointIn(svg, event);
     event.preventDefault();
     event.stopPropagation();
@@ -957,14 +947,16 @@ export default function MapLayoutEditor({ layout, title, headerTabs, planMenu, n
 
   /** Capture before an element sees the press, so panning cannot start a move,
    * resize or placement even when the pointer starts on a booth or handle. */
-  const startPan = (event: PointerEvent<SVGSVGElement>) => {
-    gestureFrame.current = event.currentTarget.getBoundingClientRect();
-    const viewport = viewportRef.current;
-    if (!viewport || (event.button !== 1 && !(event.button === 0 && spaceHeldRef.current))) return;
+  const startPan = (event: PointerEvent<HTMLDivElement>) => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    press.current = { x: event.clientX, y: event.clientY, dragged: false };
+    snapTargets.current = null;
+    if (!viewRef.current || (event.button !== 1 && !(event.button === 0 && spaceHeldRef.current))) return;
     event.preventDefault(); event.stopPropagation();
-    event.currentTarget.setPointerCapture(event.pointerId);
-    event.currentTarget.focus({ preventScroll: true });
-    drag.current = { mode: "pan", pointerId: event.pointerId, clientX: event.clientX, clientY: event.clientY, scrollLeft: viewport.scrollLeft, scrollTop: viewport.scrollTop };
+    svg.setPointerCapture(event.pointerId);
+    svg.focus({ preventScroll: true });
+    drag.current = { mode: "pan", pointerId: event.pointerId, clientX: event.clientX, clientY: event.clientY, view: viewRef.current };
     setPanning(true);
     setFacilityDraft(null); setGuidePreview(null); setSnapGuides([]);
   };
@@ -982,15 +974,9 @@ export default function MapLayoutEditor({ layout, title, headerTabs, planMenu, n
       startSlotDraw(event, svg);
       return;
     }
-    // Pressing a booth while the row panel is open picks up the segment it
-    // belongs to; blank paper is where a new one is drawn.
-    if (rowForm && !anchors) {
-      event.preventDefault();
-      event.stopPropagation();
-      if (target.kind === "slot") activateSegment(target.rowIndex, target.itemIndex);
-      else startRowFrameDraw(event, svg);
-      return;
-    }
+    // The row tool always draws, whatever the press lands on: the next column
+    // usually starts right on the edge of the one before it.
+    if (rowForm && !anchors) { startRowFrameDraw(event, svg); return; }
     const next = event.shiftKey ? toggleSelection(selections, target)
       : selections.some((item) => selectionKey(item) === selectionKey(target)) ? selections
         : [target];
@@ -1005,10 +991,10 @@ export default function MapLayoutEditor({ layout, title, headerTabs, planMenu, n
     svg.setPointerCapture(event.pointerId);
     svg.focus({ preventScroll: true });
     setSnapGuides([]);
-    drag.current = { mode: "move", pointerId: event.pointerId, historyKey: `drag:${event.pointerId}:move:${selectionSetKey(next)}`, selections: resolved.selections, boxes: resolved.boxes, startX: point.x, startY: point.y };
+    drag.current = { mode: "move", pressed: target, pointerId: event.pointerId, historyKey: `drag:${event.pointerId}:move:${selectionSetKey(next)}`, selections: resolved.selections, boxes: resolved.boxes, startX: point.x, startY: point.y };
   };
 
-  const startResize = (event: PointerEvent<SVGElement>, svg: SVGSVGElement, corner: ResizeCorner) => {
+  const startResize = (event: PointerEvent<Element>, svg: SVGSVGElement, corner: ResizeCorner) => {
     const resolved = resolveSelectionBoxes(layout, selections);
     if (!resolved.boxes.length) return;
     const point = pointIn(svg, event);
@@ -1020,46 +1006,35 @@ export default function MapLayoutEditor({ layout, title, headerTabs, planMenu, n
     drag.current = { mode: "resize", pointerId: event.pointerId, historyKey: `drag:${event.pointerId}:resize:${selectionSetKey(selections)}`, selections: resolved.selections, boxes: resolved.boxes, originBounds: boundingBox(resolved.boxes), corner, startX: point.x, startY: point.y };
   };
 
-  /** Handles are drawn only around whatever is selected, so the corner in the
-   * dataset is all the handler needs to know. */
-  const handleResizePointerDown = (event: PointerEvent<SVGGElement>) => {
-    const svg = event.currentTarget.ownerSVGElement;
-    const corner = event.currentTarget.dataset.resizeCorner as ResizeCorner | undefined;
-    if (!svg) return;
-    if (guideTool) { startGuidePlacement(event, svg); return; }
-    if (facilityTool) { startFacilityPlacement(event, svg); return; }
-    // With the row panel open the handles frame the segment being worked on
-    // rather than a selection, so a corner re-cuts it instead of stretching
-    // each booth on its own.
-    if (activeSegment && activeSegmentFrame && corner) startRowFrameResize(event, svg, corner, activeSegmentFrame);
-    else if (slotDrawForm) startSlotDraw(event, svg);
-    else if (rowForm && !anchors) startRowFrameDraw(event, svg);
-    else if (corner) startResize(event, svg, corner);
+  /** Handles are drawn only while no tool is active, around the segment being
+   * adjusted or whatever is selected. A segment is cut again as a whole. */
+  const handleResizePointerDown = (event: PointerEvent<SVGGElement>, corner: ResizeCorner) => {
+    const svg = svgRef.current;
+    if (!svg || event.button !== 0) return;
+    if (activeSegment && activeSegmentFrame) startRowFrameResize(event, svg, corner, activeSegmentFrame);
+    else startResize(event, svg, corner);
   };
 
   /** Pressing blank paper starts a rubber band. Shift keeps what is already
    * selected, so a band can extend a set built by clicking. */
-  const startBand = (event: PointerEvent<SVGSVGElement>) => {
-    if (event.button !== 0) return;
-    if (guideTool) { startGuidePlacement(event, event.currentTarget); return; }
-    if (facilityTool) { startFacilityPlacement(event, event.currentTarget); return; }
-    if (slotDrawForm) {
-      startSlotDraw(event, event.currentTarget);
-      return;
-    }
-    if (event.target !== event.currentTarget) return;
-    const point = pointIn(event.currentTarget, event);
+  const startBand = (event: PointerEvent<HTMLDivElement>) => {
+    const svg = svgRef.current;
+    if (!svg || event.button !== 0 || (event.target !== svg && event.target !== event.currentTarget)) return;
+    if (guideTool) { startGuidePlacement(event, svg); return; }
+    if (facilityTool) { startFacilityPlacement(event, svg); return; }
+    if (slotDrawForm) { startSlotDraw(event, svg); return; }
+    const point = pointIn(svg, event);
     if (rowForm && anchors) {
+      if (point.x < 0 || point.y < 0 || point.x > layout.width || point.y > layout.height) return;
       changeAnchors([...anchors, { index: (anchors.at(-1)?.index ?? 0) + 1, x: Math.round(point.x), y: Math.round(point.y) }]);
       setRowErrors([]);
       return;
     }
-    if (rowForm) {
-      startRowFrameDraw(event, event.currentTarget);
-      return;
-    }
-    event.currentTarget.setPointerCapture(event.pointerId);
-    event.currentTarget.focus({ preventScroll: true });
+    if (rowForm) { startRowFrameDraw(event, svg); return; }
+    if (areaTool || pathTool || shapeTool) return;
+    event.preventDefault();
+    svg.setPointerCapture(event.pointerId);
+    svg.focus({ preventScroll: true });
     setBand(null);
     drag.current = { mode: "band", pointerId: event.pointerId, startX: point.x, startY: point.y, additive: event.shiftKey, base: selections };
   };
@@ -1067,7 +1042,7 @@ export default function MapLayoutEditor({ layout, title, headerTabs, planMenu, n
   const moveDrag = (event: PointerEvent<SVGSVGElement>) => {
     const active = drag.current;
     if (active?.mode === "pan") {
-      if (active.pointerId === event.pointerId) viewportRef.current?.scrollTo({ left: active.scrollLeft + active.clientX - event.clientX, top: active.scrollTop + active.clientY - event.clientY });
+      if (active.pointerId === event.pointerId) showView({ ...active.view, x: active.view.x + event.clientX - active.clientX, y: active.view.y + event.clientY - active.clientY });
       return;
     }
     const point = pointIn(event.currentTarget, event);
@@ -1077,6 +1052,15 @@ export default function MapLayoutEditor({ layout, title, headerTabs, planMenu, n
       return;
     }
     if (active.pointerId !== event.pointerId) return;
+    if (active.mode === "place-guide") return;
+    if (active.mode === "place-facility") {
+      setFacilityDraft(facilityRect(active, event, point));
+      return;
+    }
+    if (!press.current.dragged) {
+      if (Math.hypot(event.clientX - press.current.x, event.clientY - press.current.y) < DRAG_THRESHOLD_PX) return;
+      press.current.dragged = true;
+    }
     if (active.mode === "path-vertex") {
       const path = layout.paths?.[active.itemIndex];
       if (path) updatePathPoints(active.itemIndex, path.points.map((vertex, i) => i === active.vertex ? { x: clamp(point.x, 0, layout.width), y: clamp(point.y, 0, layout.height) } : vertex), `drag:${event.pointerId}:path:${active.itemIndex}:vertex:${active.vertex}`);
@@ -1087,14 +1071,9 @@ export default function MapLayoutEditor({ layout, title, headerTabs, planMenu, n
       if (shape?.points) updateShapePoints(active.target, shape.points.map((vertex, i) => i === active.vertex ? { x: clamp(point.x, 0, layout.width), y: clamp(point.y, 0, layout.height) } : vertex), `drag:${event.pointerId}:vertex:${active.vertex}`);
       return;
     }
-    if (active.mode === "place-guide") return;
     if (active.mode === "move-guide") {
       const delta = active.guide.axis === "x" ? point.x - active.startX : point.y - active.startY;
       setGuidePreview({ ...active.guide, position: clamp(active.guide.position + delta, 0, active.guide.axis === "x" ? layout.width : layout.height) });
-      return;
-    }
-    if (active.mode === "place-facility") {
-      setFacilityDraft(facilityRect(active, event, point));
       return;
     }
     if (active.mode === "band") {
@@ -1102,11 +1081,11 @@ export default function MapLayoutEditor({ layout, title, headerTabs, planMenu, n
       return;
     }
     if (active.mode === "draw-slot") {
-      setSlotDraftRect(drawRect(active, point, event.altKey));
+      setSlotDraftRect(drawnRect(active, point, event.altKey));
       return;
     }
     if (active.mode === "draw-row") {
-      setRowFrame(drawRect(active, point, event.altKey));
+      setRowFrame(drawnRect(active, point, event.altKey));
       return;
     }
     if (active.mode === "resize-row-frame") {
@@ -1137,17 +1116,19 @@ export default function MapLayoutEditor({ layout, title, headerTabs, planMenu, n
 
   const endDrag = (event: PointerEvent<SVGSVGElement>) => {
     const active = drag.current;
-    if (!active || active.pointerId !== event.pointerId) { gestureFrame.current = null; return; }
-    gestureFrame.current = null;
+    if (!active || active.pointerId !== event.pointerId) return;
     drag.current = null;
     if (active.mode === "pan") {
       setPanning(false);
       if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
       return;
     }
+    // Pressing a member of a set holds the set in case it is dragged; a plain
+    // click still means that one element, except in a segment being adjusted.
+    if (active.mode === "move" && !press.current.dragged && !activeSegmentFrame && event.type !== "pointercancel") setSelections([active.pressed]);
     if (active.mode === "place-guide") {
       setGuidePreview(null);
-      if (event.type !== "pointercancel" && Math.hypot(event.clientX - active.clientX, event.clientY - active.clientY) < 3 && authoring.guides.length < MAX_MAP_GUIDES) {
+      if (event.type !== "pointercancel" && Math.hypot(event.clientX - active.clientX, event.clientY - active.clientY) < DRAG_THRESHOLD_PX && authoring.guides.length < MAX_MAP_GUIDES) {
         const id = uniqueId("guide", authoring.guides.map(guide => guide.id));
         const guide: MapGuide = { id, axis: active.axis, position: clamp(active.axis === "x" ? active.startX : active.startY, 0, active.axis === "x" ? layout.width : layout.height), locked: false };
         commitAuthoring({ guides: [...authoring.guides, guide] });
@@ -1156,7 +1137,7 @@ export default function MapLayoutEditor({ layout, title, headerTabs, planMenu, n
     }
     if (active.mode === "move-guide") {
       setGuidePreview(null);
-      if (event.type !== "pointercancel") {
+      if (event.type !== "pointercancel" && press.current.dragged) {
         const point = pointIn(event.currentTarget, event);
         const delta = active.guide.axis === "x" ? point.x - active.startX : point.y - active.startY;
         const position = clamp(active.guide.position + delta, 0, active.guide.axis === "x" ? layout.width : layout.height);
@@ -1171,23 +1152,20 @@ export default function MapLayoutEditor({ layout, title, headerTabs, planMenu, n
     if (active.mode === "band") {
       // A band nobody dragged is a click on blank paper, which clears instead.
       const kept = active.additive ? active.base : [];
-      setSelections(band && (band.width >= 1 || band.height >= 1) ? mergeSelections(kept, selectionsWithinBox(layout, band)) : kept);
+      setSelections(band ? mergeSelections(kept, selectionsWithinBox(layout, band)) : kept);
       setBand(null);
     }
     if (active.mode === "draw-slot") {
       setSlotDraftRect(null);
-      if (event.type !== "pointercancel") {
-        const point = pointIn(event.currentTarget, event);
-        const rect = drawRect(active, point, event.altKey);
-        placeManualSlot(rect);
-      }
+      if (event.type !== "pointercancel") placeManualSlot(drawnRect(active, pointIn(event.currentTarget, event), event.altKey));
     }
     if (active.mode === "draw-row") {
-      const rect = event.type === "pointercancel" ? null : drawRect(active, pointIn(event.currentTarget, event), event.altKey);
-      const minimum = 3 * layoutUnitsPerPixel;
       setRowFrame(null);
-      if (rect && (rect.width < minimum || rect.height < minimum)) setRowErrors(["請拖曳出排段外框；寬與高都必須大於 3 px。"]);
-      else if (rect) placeDrawnSegment(rect);
+      if (event.type !== "pointercancel") {
+        const rect = drawnRect(active, pointIn(event.currentTarget, event), event.altKey);
+        if (rect) placeDrawnSegment(rect);
+        else setRowErrors(["請按住並拖曳出排段外框。"]);
+      }
     }
     // Without sealing, dragging the same element twice with one pointer would
     // reuse the key and collapse both gestures into a single undo step.
@@ -1311,7 +1289,7 @@ export default function MapLayoutEditor({ layout, title, headerTabs, planMenu, n
     onChange(draft, authoring);
     setRowErrors([]);
     setSelections(row.slots.map((slot, offset) => ({ kind: "slot", rowIndex: placement.rowIndex, itemIndex: placement.itemStart + offset })));
-    return { rowIndex: placement.rowIndex, itemStart: placement.itemStart };
+    return draft;
   };
 
   /** The advanced paths finish with the panel: describing a row by coordinates
@@ -1327,38 +1305,30 @@ export default function MapLayoutEditor({ layout, title, headerTabs, planMenu, n
 
   /** Releasing the pointer places the segment. There is no confirm step: the
    * drawing already said everything the booths need, and what would be reviewed
-   * is on the canvas either way. Anything wrong about it is one undo, or a
-   * corner handle, away.
+   * is on the canvas either way. Anything wrong about it is one undo away,
+   * which also gives the numbers back.
    *
    * The panel then carries on: label, prefix, padding and direction stay, and
    * both numbers move on by the count just placed, because the next segment of a
    * row normally continues its numbering where this one stopped. */
   const placeDrawnSegment = (frame: MapRect) => {
     if (!rowForm) return;
-    const { orientation, numberingStart } = frameNumbering(rowForm, frame);
+    const { orientation, numberingStart } = frameDirection(rowForm, frame);
     const count = rowSlotCount(rowForm);
     if (!Number.isInteger(count) || count < 1) { setRowErrors(["結束編號必須大於或等於起始編號。"]); return; }
     const result = generateRowSlotsFromRect({ ...rowFrameDefinitionFrom(rowForm, frame), orientation, numberingStart }, layout);
     if (!result.ok) { setRowErrors(result.errors); return; }
-    const placement = commitRow(result.row);
-    if (!placement) return;
-    setRowForm({
+    const placed = commitRow(result.row);
+    if (!placed) return;
+    const next = {
       ...rowForm,
       orientation,
       numberingStart,
       startNumber: String(Number(rowForm.startNumber) + count),
       endNumber: String(Number(rowForm.endNumber) + count),
-    });
-    setActiveSegment({
-      rowIndex: placement.rowIndex,
-      // Codes run backwards along the frame when the row is numbered from the
-      // far end, so the positions are taken from the geometry, not the codes.
-      items: result.row.slots
-        .map((slot, offset) => ({ item: placement.itemStart + offset, along: orientation === "vertical" ? slot.rect.y : slot.rect.x }))
-        .sort((a, b) => a.along - b.along)
-        .map(({ item }) => item),
-      orientation,
-    });
+    };
+    drawnForms.current.set(placed, { before: rowForm, after: next });
+    setRowForm(next);
   };
 
   const createRow = () => {
@@ -1484,17 +1454,15 @@ export default function MapLayoutEditor({ layout, title, headerTabs, planMenu, n
   const selectedSpaceMark = selection?.kind === "space-mark" ? layout.spaceMarks?.[selection.itemIndex] : undefined;
   const selectedNote = selection?.kind === "note" ? layout.notes?.[selection.itemIndex] : undefined;
   const selectedPath = selection?.kind === "path" ? layout.paths?.[selection.itemIndex] : undefined;
-  const resizeHitRadius = 14 * layoutUnitsPerPixel;
   // Badge names zoom with their badges at 9 layout units, but never drop below
   // the reader map's 11px floor; a larger name moves down to clear the badge.
   const badgeNamePx = Math.max(9, 11 * layoutUnitsPerPixel);
   const badgeNameOffset = 18.6 + badgeNamePx * .6;
-  const resizeKnobHalfSize = 3 * layoutUnitsPerPixel;
+  const resizeKnobHalfSize = 4 * layoutUnitsPerPixel;
   const activeKey = selection ? selectionKey(selection) : "";
   // Handles frame the whole selection, so one corner resizes the group.
-  // While the row panel is open the handles belong to the frame being drawn, so
-  // there is only ever one set of corners on the canvas.
-  const handleBounds = activeSegmentFrame ?? (rowForm ? undefined : selections.length > 1 ? boundingBox(selectionBoxes) : selectedRect);
+  // A drawing tool has none: every press belongs to the drawing.
+  const handleBounds = rowForm || placementTool ? undefined : activeSegmentFrame ?? (selections.length > 1 ? boundingBox(selectionBoxes) : selectedRect);
   const canUndo = canUndoLayoutHistory(history);
   const canRedo = canRedoLayoutHistory(history);
   const elementOptions: { key: string; label: string; selection: Selection }[] = [
@@ -1509,28 +1477,17 @@ export default function MapLayoutEditor({ layout, title, headerTabs, planMenu, n
     ...(layout.paths ?? []).map((_, itemIndex) => ({ key: `path:${itemIndex}`, label: `動線箭頭 ${itemIndex + 1}`, selection: { kind: "path", itemIndex } as Selection })),
   ];
 
-  /* The map is padded, and centred while it still fits, so its top-left corner
-   * is not the scroll origin: half of whatever the scroll area has over the map
-   * is that offset. Both directions of the conversion need it. */
-  const mapOriginIn = (viewport: HTMLDivElement, scale: number) => ({
-    x: (viewport.scrollWidth - layout.width * scale) / 2,
-    y: (viewport.scrollHeight - layout.height * scale) / 2,
-  });
-
-  /** Scrolls so that a point of the map sits in the middle of the viewport. */
-  const centerMapPoint = (viewport: HTMLDivElement, point: { x: number; y: number }, scale: number) => {
-    const origin = mapOriginIn(viewport, scale);
-    viewport.scrollTo({
-      left: origin.x + point.x * scale - viewport.clientWidth / 2,
-      top: origin.y + point.y * scale - viewport.clientHeight / 2,
-    });
+  const focusSelection = (nextSelection: Selection) => {
+    const position = boxFor(layout, nextSelection);
+    if (viewRef.current && position) showView(centerMapView(viewRef.current, { x: position.x + position.width / 2, y: position.y + position.height / 2 }, canvasSize()));
   };
 
-  const focusSelection = (nextSelection: Selection) => {
-    const viewport = viewportRef.current;
-    const position = boxFor(layout, nextSelection);
-    if (!viewport || !position || renderScale <= 0) return;
-    centerMapPoint(viewport, { x: position.x + position.width / 2, y: position.y + position.height / 2 }, renderScale);
+  /** Moves the map only when the element is not already in view. */
+  const revealSelection = (nextSelection: Selection) => {
+    const view = viewRef.current, position = boxFor(layout, nextSelection), canvas = canvasSize();
+    if (!view || !position) return;
+    const left = view.x + position.x * view.scale, top = view.y + position.y * view.scale;
+    if (left < 0 || top < 0 || left + position.width * view.scale > canvas.width || top + position.height * view.scale > canvas.height) focusSelection(nextSelection);
   };
 
   const focusSlotCode = (code: string) => {
@@ -1538,36 +1495,33 @@ export default function MapLayoutEditor({ layout, title, headerTabs, planMenu, n
     if (!match) return;
     cancelPlacement(); setSelectedGuideId(null); setActiveSegment(null); setSegmentForm(null);
     setSelections([match]);
-    focusSelection(match);
+    revealSelection(match);
   };
 
-  // Scrolls to what the request named. Keyed on the nonce alone: re-running on
-  // every layout change would drag the viewport back while the contributor is
+  // Moves to what the request named. Keyed on the nonce alone: re-running on
+  // every layout change would drag the map back while the contributor is
   // still editing. Nothing here sets state, so the selection is not fought over.
   useEffect(() => {
     if (focusMatch) focusSelection(focusMatch);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusNonce]);
 
-  const changeZoom = (nextZoom: number) => {
-    const viewport = viewportRef.current;
-    const zoomed = clamp(nextZoom, MIN_EDITOR_ZOOM, MAX_EDITOR_ZOOM);
-    if (zoomed === zoom) return;
-    // What the middle of the view is looking at, in map units, so the same
-    // place is still in the middle at the new scale.
-    const map = svgRef.current?.getBoundingClientRect(), box = viewport?.getBoundingClientRect();
-    zoomAnchor.current = viewport && map && box && renderScale > 0 ? {
-      x: (box.left + viewport.clientWidth / 2 - map.left) / renderScale,
-      y: (box.top + viewport.clientHeight / 2 - map.top) / renderScale,
-    } : null;
-    setZoom(zoomed);
+  const zoomTo = (nextZoom: number, at: MapPoint) => {
+    if (viewRef.current) showView(zoomMapView(viewRef.current, clamp(nextZoom, MIN_EDITOR_ZOOM, MAX_EDITOR_ZOOM) * fitScale, at));
+  };
+  /** The buttons go to the next multiple of the step, around the middle. */
+  const stepZoom = (direction: 1 | -1) => {
+    const steps = zoom / EDITOR_ZOOM_STEP, canvas = canvasSize();
+    zoomTo((direction > 0 ? Math.floor(steps + .01) + 1 : Math.ceil(steps - .01) - 1) * EDITOR_ZOOM_STEP, { x: canvas.width / 2, y: canvas.height / 2 });
   };
 
   const wheelZoom = useEffectEvent((event: WheelEvent) => {
     if (!event.deltaY) return;
     event.preventDefault();
-    if (drag.current) return;
-    changeZoom(zoom + (event.deltaY < 0 ? EDITOR_ZOOM_STEP : -EDITOR_ZOOM_STEP));
+    const viewport = viewportRef.current;
+    if (drag.current || !viewport || !viewRef.current) return;
+    const box = viewport.getBoundingClientRect();
+    zoomTo(viewRef.current.scale / fitScale * wheelZoomFactor(event), { x: event.clientX - box.left, y: event.clientY - box.top });
   });
   useEffect(() => {
     const viewport = viewportRef.current;
@@ -1577,17 +1531,12 @@ export default function MapLayoutEditor({ layout, title, headerTabs, planMenu, n
     return () => viewport.removeEventListener("wheel", onWheel);
   }, []);
 
-  const resetView = () => {
-    setZoom(MIN_EDITOR_ZOOM);
-    requestAnimationFrame(() => viewportRef.current?.scrollTo({ left: 0, top: 0 }));
-  };
-
   const selectElement = (key: string) => {
     const option = elementOptions.find((item) => item.key === key);
     setSelections(option ? [option.selection] : []);
     setSelectedGuideId(null);
     setActiveSegment(null); setSegmentForm(null);
-    if (option) requestAnimationFrame(() => focusSelection(option.selection));
+    if (option) revealSelection(option.selection);
   };
 
   /** Any change to a generation field discards the draft it produced. Keeping
@@ -1622,11 +1571,11 @@ export default function MapLayoutEditor({ layout, title, headerTabs, planMenu, n
   /** These fields describe the next placement. Existing segments have their
    * own explicitly applied numbering fields, so columns remain independent. */
   const changeRowOrientation = (form: RowFormState, orientation: MapOrientation) => {
-    changeRowForm({ ...form, orientation, numberingStart: defaultNumberingStart(orientation) });
+    changeRowForm({ ...form, orientation, numberingStart: defaultNumberingStart(orientation), directionChosen: true });
   };
 
   const changeRowNumbering = (form: RowFormState, numberingStart: RowNumberingStart) => {
-    changeRowForm({ ...form, numberingStart });
+    changeRowForm({ ...form, numberingStart, directionChosen: true });
   };
 
   const toggleSlotDrawForm = () => {
@@ -1697,7 +1646,7 @@ export default function MapLayoutEditor({ layout, title, headerTabs, planMenu, n
 
   // Recomputed on every render from the frame and the form, so changing the
   // count or the direction redraws the division without a step of its own.
-  const framePreview = rowForm && rowFrame ? generateRowSlotsFromRect({ ...rowFrameDefinitionFrom(rowForm, rowFrame), ...frameNumbering(rowForm, rowFrame) }, layout) : null;
+  const framePreview = rowForm && rowFrame ? generateRowSlotsFromRect({ ...rowFrameDefinitionFrom(rowForm, rowFrame), ...frameDirection(rowForm, rowFrame) }, layout) : null;
   const rowCodeRange = rowForm && rowSlotCount(rowForm) >= 1
     ? `${formatSlotCode(rowForm.codePrefix.trim() || rowForm.label.trim(), Number(rowForm.startNumber), Number(rowForm.numberPadding))}–${formatSlotCode(rowForm.codePrefix.trim() || rowForm.label.trim(), Number(rowForm.endNumber), Number(rowForm.numberPadding))}`
     : "";
@@ -1715,7 +1664,7 @@ export default function MapLayoutEditor({ layout, title, headerTabs, planMenu, n
     </div>
   </>;
 
-  return <MapEditorSurface title={title} headerTabs={headerTabs} headerActions={headerActions} nextAction={nextAction} overlay={overlay} save={save} saveButtonRef={saveButtonRef}><section ref={editorRef} className={styles.editor} aria-label="活動地圖編輯器" inert={Boolean(overlay) || undefined}>
+  return <MapEditorSurface title={title} headerTabs={headerTabs} headerActions={headerActions} nextAction={nextAction} overlay={overlay} save={save} saveButtonRef={saveButtonRef} onCanvasMoved={(x, y) => { if (viewRef.current) showView({ ...viewRef.current, x: viewRef.current.x + x, y: viewRef.current.y + y }); }}><section ref={editorRef} className={styles.editor} aria-label="活動地圖編輯器" inert={Boolean(overlay) || undefined}>
     <div className={styles.editingBody} inert={save?.busy || undefined}>
     <div className={styles.toolRail} aria-label="常用功能快速操作區">
       <div className={styles.quickToolsPrimary}>
@@ -1779,10 +1728,8 @@ export default function MapLayoutEditor({ layout, title, headerTabs, planMenu, n
     }} /></div>}
 
       <div className={styles.canvas} hidden={toolGroup === "recognition"}>
-        {/* Floating top-center HUD: zero impact on canvasViewport height, eliminating ResizeObserver zoom jumps */}
+        {/* What the active tool needs floats over the map; messages about the map itself are in the status bar below it. */}
         <div className={styles.canvasHudTop}>
-          {overlaps.length > 0 && <div className={`${styles.hudPill} ${styles.overlapNotice}`}><span>攤位重疊：</span>{overlaps.map(code => <button type="button" key={code} onClick={() => focusSlotCode(code)}>{code}</button>)}</div>}
-          {annotationConflicts.length > 0 && <div className={`${styles.hudPill} ${styles.overlapNotice}`} role="alert">{annotationConflicts.map((conflict, index) => <span key={index}>{conflict}</span>)}</div>}
           {layout.notes?.some(note => !validNoteText(note.text)) && <div className={`${styles.hudPill} ${styles.overlapNotice}`} role="alert">文字註記須有內容，最多 120 字、3 行。</div>}
           {!!rowErrors.length && (shapeTool || pathTool || selectedShape?.points) && <div className={`${styles.hudPill} ${styles.overlapNotice}`} role="alert">{rowErrors[0]}</div>}
           {pathTool && <div className={`${styles.hudPill} ${styles.areaStatus}`} role="status"><span>依序點選動線起點、拐點與終點（箭頭朝最後一點）。</span><button type="button" disabled={pathDraft.length < 3} onClick={() => setPathDraft(curveLastThree(pathDraft, MAP_PATH_MAX_POINTS))}>最後 3 點連成弧線</button><button type="button" disabled={pathDraft.length < 2} onClick={finishPathDrawing}>完成箭頭（{pathDraft.length} 點）</button><button type="button" onClick={cancelPlacement}>取消</button></div>}
@@ -1799,9 +1746,9 @@ export default function MapLayoutEditor({ layout, title, headerTabs, planMenu, n
 
         {!sidebarOpen && <button type="button" className={styles.sidebarReopen} onClick={() => setSidebarOpen(true)} aria-label="展開右側工作欄"><UiIcon name="chevron-left" />攤位與屬性</button>}
 
-        <div ref={viewportRef} id="map-layout-editor-canvas" className={styles.canvasViewport}>
-        <div className={styles.zoomSurface} style={{ width: `${layout.width * renderScale}px`, height: `${layout.height * renderScale}px` }}>
-        <svg ref={svgRef} className={`${placementTool || areaTool ? styles.drawing : ""} ${preferences.tracing ? styles.tracing : ""} ${spaceHeld || panning ? styles.panReady : ""} ${panning ? styles.panning : ""}`} viewBox={`0 0 ${layout.width} ${layout.height}`} aria-label={`可編輯 ${layout.template} 向量地圖，目前 ${Math.round(zoom * 100)}%`} tabIndex={0} onKeyDown={handleKeyDown} onKeyUp={handleKeyUp} onBlur={() => holdSpace(false)} onPointerDownCapture={startPan} onAuxClick={event => { if (event.button === 1) event.preventDefault(); }} onPointerLeave={() => { if (!drag.current) { setFacilityDraft(null); setGuidePreview(null); } }} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag} onPointerDown={startBand}>
+        <div ref={viewportRef} id="map-layout-editor-canvas" className={`${styles.canvasViewport} ${spaceHeld || panning ? styles.panReady : ""} ${panning ? styles.panning : ""}`} onPointerDownCapture={startPan} onPointerDown={startBand}>
+        <div ref={surfaceRef} className={styles.zoomSurface} style={{ width: `${layout.width * renderScale}px`, height: `${layout.height * renderScale}px` }}>
+        <svg ref={svgRef} className={`${placementTool || areaTool ? styles.drawing : ""} ${preferences.tracing ? styles.tracing : ""}`} viewBox={`0 0 ${layout.width} ${layout.height}`} aria-label={`可編輯 ${layout.template} 向量地圖，目前 ${Math.round(zoom * 100)}%`} tabIndex={0} onKeyDown={handleKeyDown} onKeyUp={handleKeyUp} onBlur={() => holdSpace(false)} onAuxClick={event => { if (event.button === 1) event.preventDefault(); }} onPointerLeave={() => { if (!drag.current) { setFacilityDraft(null); setGuidePreview(null); } }} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag}>
 
           <rect className={styles.paper} width={layout.width} height={layout.height} />
           {backgroundImageUrl && <image className={styles.sourceImage} href={backgroundImageUrl} style={{ opacity: preferences.backgroundOpacity / 100, visibility: preferences.showBackground ? "visible" : "hidden" }} width={layout.width} height={layout.height} preserveAspectRatio="none" />}
@@ -1824,9 +1771,9 @@ export default function MapLayoutEditor({ layout, title, headerTabs, planMenu, n
             return <g key={guide.id} data-guide-id={guide.id} className={selectedGuideId === guide.id ? styles.guideSelected : undefined} style={{ pointerEvents: placementTool ? "none" : undefined }} onPointerDown={event => startGuideDrag(event, guide)}><line {...line} className={styles.manualGuide} /><line {...line} className={styles.guideHitArea} style={{ pointerEvents: placementTool ? "none" : undefined, cursor: guide.locked ? "default" : guide.axis === "x" ? "ew-resize" : "ns-resize" }} /></g>;
           })}
           {guideTool && guidePreview && <line className={styles.manualGuide} {...(guideTool === "x" ? { x1: guidePreview.position, x2: guidePreview.position, y1: 0, y2: layout.height } : { x1: 0, x2: layout.width, y1: guidePreview.position, y2: guidePreview.position })} />}
-          {snapGuides.map((guide) => guide.axis === "x"
-            ? <line key={`${guide.axis}:${guide.targetId}`} className={styles.snapGuide} x1={guide.position} x2={guide.position} y1={guide.start} y2={guide.end} aria-hidden="true" />
-            : <line key={`${guide.axis}:${guide.targetId}`} className={styles.snapGuide} x1={guide.start} x2={guide.end} y1={guide.position} y2={guide.position} aria-hidden="true" />)}
+          {snapGuides.map((guide, index) => guide.axis === "x"
+            ? <line key={index} className={styles.snapGuide} x1={guide.position} x2={guide.position} y1={guide.start} y2={guide.end} aria-hidden="true" />
+            : <line key={index} className={styles.snapGuide} x1={guide.start} x2={guide.end} y1={guide.position} y2={guide.position} aria-hidden="true" />)}
           {draftRow?.slots.map((slot, index) => <g key={slot.code} className={draftRow.keep[index] ? styles.draftSlotKept : styles.draftSlot} aria-hidden="true"><rect {...slot.rect} /><text x={slot.rect.x + slot.rect.width / 2} y={slot.rect.y + slot.rect.height * .7}>{slot.code}</text></g>)}
           {anchors?.map((anchor) => <g key={`${anchor.index}:${anchor.x}:${anchor.y}`} className={styles.anchor} aria-hidden="true"><circle cx={anchor.x} cy={anchor.y} r={7 * layoutUnitsPerPixel} /><text x={anchor.x} y={anchor.y - 12 * layoutUnitsPerPixel}>{anchor.index}</text></g>)}
           {copyPreview?.ok && <g className={styles.copyPreview} data-row-copy-preview="true" aria-hidden="true">{copyPreview.rows.map(row => renderRowLabel(row, copiedRowLabels))}{copyPreview.rows.flatMap(row => row.slots.map(slot => <g key={slot.code}><rect {...slot.rect} /><text x={slot.rect.x + slot.rect.width / 2} y={slot.rect.y + slot.rect.height * .7}>{slot.code}</text></g>))}</g>}
@@ -1839,12 +1786,7 @@ export default function MapLayoutEditor({ layout, title, headerTabs, planMenu, n
             {selectionBoxes.map((box, index) => <rect key={index} {...(box.width || box.height ? box : { x: box.x - 13, y: box.y - 13, width: 26, height: 26 })} />)}
             {handleBounds && selections.length > 1 && <rect {...handleBounds} />}
           </g>
-          {handleBounds && ([
-            ["nw", handleBounds.x, handleBounds.y],
-            ["ne", handleBounds.x + handleBounds.width, handleBounds.y],
-            ["se", handleBounds.x + handleBounds.width, handleBounds.y + handleBounds.height],
-            ["sw", handleBounds.x, handleBounds.y + handleBounds.height],
-          ] as const).map(([corner, x, y]) => <g key={corner} data-resize-corner={corner} className={`${styles.resizeHandle} ${corner === "nw" || corner === "se" ? styles.resizeNwSe : styles.resizeNeSw}`} aria-hidden="true" onPointerDown={handleResizePointerDown}><circle className={styles.resizeHitArea} cx={x} cy={y} r={resizeHitRadius} /><rect className={styles.resizeKnob} x={x - resizeKnobHalfSize} y={y - resizeKnobHalfSize} width={resizeKnobHalfSize * 2} height={resizeKnobHalfSize * 2} rx={2 * layoutUnitsPerPixel} /></g>)}
+          {handleBounds && resizeHandles(handleBounds, layoutUnitsPerPixel).map(({ corner, x, y, radius }) => <g key={corner} data-resize-corner={corner} className={`${styles.resizeHandle} ${corner === "nw" || corner === "se" ? styles.resizeNwSe : styles.resizeNeSw}`} aria-hidden="true" onPointerDown={event => handleResizePointerDown(event, corner)}><circle className={styles.resizeHitArea} cx={x} cy={y} r={radius} /><rect className={styles.resizeKnob} x={x - resizeKnobHalfSize} y={y - resizeKnobHalfSize} width={resizeKnobHalfSize * 2} height={resizeKnobHalfSize * 2} rx={2 * layoutUnitsPerPixel} /></g>)}
           {areaTool && <><polyline className={styles.areaDraft} points={areaDraft.map((point) => `${point.x},${point.y}`).join(" ")} />{areaDraft.map((point, index) => <circle key={index} className={styles.areaVertex} cx={point.x} cy={point.y} r={Math.max(3, layoutUnitsPerPixel * 4)} />)}<rect x={0} y={0} width={layout.width} height={layout.height} fill="transparent" style={{ cursor: "crosshair" }} onPointerDown={(event) => { if (event.button !== 0 || spaceHeldRef.current || drag.current?.mode === "pan") return; event.preventDefault(); event.stopPropagation(); const bounds = event.currentTarget.ownerSVGElement!.getBoundingClientRect(); setAreaDraft((current) => [...current, { x: clamp((event.clientX - bounds.left) * layout.width / bounds.width, 0, layout.width), y: clamp((event.clientY - bounds.top) * layout.height / bounds.height, 0, layout.height) }]); }} /></>}
           {pathTool && <><g aria-hidden="true"><MapPathDrawing path={{ id: "preview", points: pathDraft }} />{pathDraft.map((point, index) => <circle key={index} className={styles.areaVertex} cx={point.x} cy={point.y} r={Math.max(3, layoutUnitsPerPixel * 4)} />)}</g><rect x={0} y={0} width={layout.width} height={layout.height} fill="transparent" style={{ cursor: "crosshair" }} onPointerDown={event => { if (event.button !== 0 || spaceHeldRef.current || drag.current?.mode === "pan") return; event.preventDefault(); event.stopPropagation(); svgRef.current?.focus({ preventScroll: true }); const point = pointIn(event.currentTarget.ownerSVGElement!, event); const next = { x: clamp(point.x, 0, layout.width), y: clamp(point.y, 0, layout.height) }; const previous = pathDraft.at(-1); if (previous?.x === next.x && previous.y === next.y) return; if (pathDraft.length < MAP_PATH_MAX_POINTS) setPathDraft(current => [...current, next]); else setRowErrors(["動線箭頭最多 100 個頂點。"]); }} /></>}
           {selectedPath && selection?.kind === "path" && !pathTool && selectedPath.points.map((point, vertex) => <circle key={vertex} data-path-vertex={vertex} className={styles.areaVertex} cx={point.x} cy={point.y} r={Math.max(3, layoutUnitsPerPixel * 4)} style={{ cursor: "move" }} onPointerDown={event => { if (event.button !== 0) return; event.preventDefault(); event.stopPropagation(); const svg = event.currentTarget.ownerSVGElement!; svg.setPointerCapture(event.pointerId); svg.focus({ preventScroll: true }); drag.current = { mode: "path-vertex", pointerId: event.pointerId, itemIndex: selection.itemIndex, vertex }; }} />)}
@@ -1854,17 +1796,20 @@ export default function MapLayoutEditor({ layout, title, headerTabs, planMenu, n
         </div>
         </div>
 
-        {/* Floating bottom-left zoom & element picker bar */}
-        <div className={styles.canvasHudBottom} aria-label="編輯器畫布工具列">
-          <button type="button" aria-label="縮小編輯地圖" aria-controls="map-layout-editor-canvas" disabled={zoom <= MIN_EDITOR_ZOOM} onClick={() => changeZoom(zoom - EDITOR_ZOOM_STEP)}><UiIcon name="minus" /></button>
+        {/* Always one line high, so a message can come and go without moving the map. */}
+        <div className={styles.canvasStatus} aria-label="編輯器畫布工具列">
+          <button type="button" aria-label="縮小編輯地圖" aria-controls="map-layout-editor-canvas" disabled={zoom <= MIN_EDITOR_ZOOM} onClick={() => stepZoom(-1)}><UiIcon name="minus" /></button>
           <output aria-live="polite">{Math.round(zoom * 100)}%</output>
-          <button type="button" aria-label="放大編輯地圖" aria-controls="map-layout-editor-canvas" disabled={zoom >= MAX_EDITOR_ZOOM} onClick={() => changeZoom(zoom + EDITOR_ZOOM_STEP)}><UiIcon name="plus" /></button>
-          <button type="button" aria-label="重設編輯地圖倍率" onClick={resetView}><UiIcon name="locate" /><span>重設</span></button>
-          {selections.length > 0 && <button type="button" aria-label="聚焦選取的地圖元素" onClick={() => selections[0] && focusSelection(selections[0])}><UiIcon name="map-pin" /><span>聚焦</span></button>}
+          <button type="button" aria-label="放大編輯地圖" aria-controls="map-layout-editor-canvas" disabled={zoom >= MAX_EDITOR_ZOOM} onClick={() => stepZoom(1)}><UiIcon name="plus" /></button>
+          <button type="button" aria-label="重設編輯地圖倍率" onClick={fitView}><UiIcon name="locate" /><span>重設</span></button>
+          <button type="button" aria-label="聚焦選取的地圖元素" disabled={!selections.length} onClick={() => focusSelection(selections[0])}><UiIcon name="map-pin" /><span>聚焦</span></button>
           <select className={styles.precisePicker} aria-label="選取地圖元素" value={activeKey} onChange={event => selectElement(event.target.value)}>
             <option value="">選取元素…</option>
             {elementOptions.map(option => <option key={option.key} value={option.key}>{option.label}</option>)}
           </select>
+          <span className={styles.statusMessage} role="status">{snapGuides.length > 0 && `吸附 ${snapGuides.map(guide => `${guide.axis.toUpperCase()} ${Number(guide.position.toFixed(2))}`).join("、")}`}</span>
+          {annotationConflicts.length > 0 && <span className={styles.statusWarning} role="alert" title={annotationConflicts.join("\n")}>{annotationConflicts[0]}{annotationConflicts.length > 1 && `（共 ${annotationConflicts.length} 處）`}</span>}
+          {overlaps.length > 0 && <button type="button" className={styles.statusWarning} title="查看下一格重疊的攤位" onClick={() => focusSlotCode(overlaps[(overlaps.indexOf(selectedSlot?.code ?? "") + 1) % overlaps.length])}>重疊 {overlaps.length} 格</button>}
         </div>
       </div>
 
@@ -1913,7 +1858,6 @@ export default function MapLayoutEditor({ layout, title, headerTabs, planMenu, n
             <div className={styles.areaVertices}>{selectedAreaRegion.points.map((point, index) => <div key={index}><span>點 {index + 1}</span><input type="number" aria-label={`點 ${index + 1} X`} value={Number(point.x.toFixed(1))} onChange={(event) => { const x = Number(event.target.value); if (!Number.isFinite(x)) return; updateAreaRegion({ points: selectedAreaRegion.points.map((item, position) => position === index ? { ...item, x: clamp(x, 0, layout.width) } : item) }); }} /><input type="number" aria-label={`點 ${index + 1} Y`} value={Number(point.y.toFixed(1))} onChange={(event) => { const y = Number(event.target.value); if (!Number.isFinite(y)) return; updateAreaRegion({ points: selectedAreaRegion.points.map((item, position) => position === index ? { ...item, y: clamp(y, 0, layout.height) } : item) }); }} /><button disabled={selectedAreaRegion.points.length <= 3} onClick={() => updateAreaRegion({ points: selectedAreaRegion.points.filter((_, position) => position !== index) })}>移除</button></div>)}</div>
             <button className={styles.remove} onClick={() => { commit((draft) => { draft.areaRegions = draft.areaRegions?.filter((region) => region.id !== selectedAreaRegion.id); }); setSelectedAreaRegionId(""); }}>刪除範圍</button></>}
         </div>
-        {!!snapGuides.length && <output className={styles.snapReadout} aria-live="polite">吸附：{snapGuides.map(guide => `${guide.axis.toUpperCase()} ${Number(guide.position.toFixed(2))}`).join("、")}</output>}
         {!!authoring.guides.length && <div className={styles.guidePanel} hidden={toolGroup !== "guides" && !selectedGuide}><label>選取輔助線<select aria-label="選取輔助線" value={selectedGuideId ?? ""} onChange={event => { cancelPlacement(); setSelectedGuideId(event.target.value || null); setSelections([]); setActiveSegment(null); }}><option value="">請選擇</option>{authoring.guides.map(guide => <option key={guide.id} value={guide.id}>{guide.axis === "x" ? "垂直 X" : "水平 Y"} {Number(guide.position.toFixed(2))}{guide.locked ? "（已鎖定）" : ""}</option>)}</select></label>
           {selectedGuide && <><div className={styles.fields}>{numberField(`輔助線 ${selectedGuide.axis.toUpperCase()}`, selectedGuide.position, value => { if (!selectedGuide.locked) updateGuide(selectedGuide, { position: clamp(value, 0, selectedGuide.axis === "x" ? layout.width : layout.height) }, `guide-field:${selectedGuide.id}`); }, selectedGuide.locked)}</div><label><input type="checkbox" checked={selectedGuide.locked} onChange={event => updateGuide(selectedGuide, { locked: event.target.checked })} />鎖定輔助線位置</label><button type="button" className={styles.remove} onClick={deleteGuide}>刪除輔助線</button></>}
         </div>}
@@ -1922,7 +1866,7 @@ export default function MapLayoutEditor({ layout, title, headerTabs, planMenu, n
           {numberField("畫布高", layout.height, (value) => resizeCanvas({ height: value }, "field:canvas:height"))}
         </div>
 
-        {selection?.kind === "slot" && !activeSegment && <div className={styles.rowFormActions}><button type="button" onClick={() => activateSegment(selection.rowIndex, selection.itemIndex)}>編輯整個排段</button></div>}
+        {copySourceRow && !activeSegmentFrame && !rowForm && <div className={styles.rowFormActions}><button type="button" onClick={() => activateSegment(copyItems[0].rowIndex, copyItems[0].itemIndex)}>編輯整個排段</button></div>}
         {activeSegment && activeSegmentFrame && <div className={styles.rowPanel} aria-label="排段整體調整">
           <b>{layout.rows[activeSegment.rowIndex]?.label} 排段 · {activeSegment.items.length} 格</b>
           <div className={styles.fields}>
@@ -1956,9 +1900,9 @@ export default function MapLayoutEditor({ layout, title, headerTabs, planMenu, n
           <p>{slotDrawExisting ? `會加入既有 ${slotDrawExisting.label} 排（目前 ${slotDrawExisting.slots.length} 格）` : "第一次拖曳會同時建立這一排。"}</p>
           <div className={styles.rowFormActions}><button type="button" onClick={toggleSlotDrawForm}>結束描摹</button></div>
         </div>}
-        {rowForm && !segmentForm && <div className={styles.rowPanel}>
+        {rowForm && <div className={styles.rowPanel}>
           <b>新增排／排段</b>
-          <p>在原圖上按住並拖曳，框住一個排段，放開就建立。點一格攤位可改抓它整段，拖四角重新分割。</p>
+          <p>在原圖上按住並拖曳，框住一個排段，放開就建立。</p>
           {!!rowErrors.length && <div className={styles.rowErrors} role="alert">{rowErrors.map((message) => <span key={message}>{message}</span>)}</div>}
           {rowField("排標籤", rowForm.label, (value) => changeRowForm({ ...rowForm, label: value }), "例：A、子、商")}
           {rowField("代碼前綴", rowForm.codePrefix, (value) => changeRowForm({ ...rowForm, codePrefix: value }), "留空則沿用排標籤")}
@@ -1968,6 +1912,7 @@ export default function MapLayoutEditor({ layout, title, headerTabs, planMenu, n
             {rowField("補零位數", rowForm.numberPadding, (value) => changeRowForm({ ...rowForm, numberPadding: value }))}
           </div>
           <label className={styles.wide}><span>方向</span><select value={rowForm.orientation} onChange={(event) => changeRowOrientation(rowForm, event.target.value as MapOrientation)}><option value="vertical">直排</option><option value="horizontal">橫排</option></select></label>
+          {!rowForm.directionChosen && <p>未選方向時，依外框的長邊決定。</p>}
           <label className={styles.wide}><span>編號起點</span><select value={rowForm.numberingStart} onChange={(event) => changeRowNumbering(rowForm, event.target.value as RowNumberingStart)}>{NUMBERING_STARTS[rowForm.orientation].map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
           <p>{rowSlotCount(rowForm) >= 1 ? `下一段：${rowCodeRange}（${rowSlotCount(rowForm)} 格）` : "結束編號必須大於或等於起始編號。"}<br />{rowFormExisting ? `將加入既有 ${rowFormExisting.label} 排（目前 ${rowFormExisting.slots.length} 格）` : "將建立新排"}</p>
           <div className={styles.rowFormActions}><button type="button" onClick={toggleRowForm}>結束新增</button></div>
@@ -2008,8 +1953,8 @@ export default function MapLayoutEditor({ layout, title, headerTabs, planMenu, n
           </details>
         </div>}
         {!rowForm && !!copyableSlots && <div className={styles.rowFormActions}><button type="button" disabled={!copySource} onClick={startRowCopies}>複製多排</button>{!copySource && <p className={styles.hint}>請選取同一排的攤位。</p>}</div>}
-        {copySourceRow && <><label><span>排標籤位置</span><select value={copySourceRow.labelSide ?? ""} onChange={event => updateRow(copyItems[0].rowIndex, { labelSide: (event.target.value || undefined) as MapRowLabelSide | undefined })}><option value="">預設（{copySourceRow.orientation === "vertical" ? "上方" : "下方"}）</option><option value="above">上方</option><option value="below">下方</option><option value="left">左側</option><option value="right">右側</option></select></label>{!rowLabels.has(mapMarkerLabelKey("row", copySourceRow.label)) && <p className={styles.hint}>標籤目前無法完整顯示；可調整位置或放大檢視。</p>}</>}
-        {selections.length > 1 && !activeSegment && <>
+        {!rowForm && copySourceRow && <><label><span>排標籤位置</span><select value={copySourceRow.labelSide ?? ""} onChange={event => updateRow(copyItems[0].rowIndex, { labelSide: (event.target.value || undefined) as MapRowLabelSide | undefined })}><option value="">預設（{copySourceRow.orientation === "vertical" ? "上方" : "下方"}）</option><option value="above">上方</option><option value="below">下方</option><option value="left">左側</option><option value="right">右側</option></select></label>{!rowLabels.has(mapMarkerLabelKey("row", copySourceRow.label)) && <p className={styles.hint}>標籤目前無法完整顯示；可調整位置或放大檢視。</p>}</>}
+        {selections.length > 1 && !activeSegmentFrame && !rowForm && <>
           <div className={styles.selectionTitle}><small>已選取</small><b>{selections.length} 個元素</b></div>
           {!sharedEdgeDraft && <>
           <div className={styles.batchTools}>
@@ -2040,7 +1985,7 @@ export default function MapLayoutEditor({ layout, title, headerTabs, planMenu, n
           </section>}
           <button className={styles.remove} onClick={removeSelection}>移除選取的元素</button>
         </>}
-        {selection && !activeSegment && <>
+        {selection && !activeSegmentFrame && !rowForm && <>
           <div className={styles.selectionTitle}><small>{selection.kind === "slot" ? "一般攤位" : selection.kind === "pillar" ? "柱子" : selection.kind === "access" ? "出入口" : selection.kind === "service" ? "服務設施" : selection.kind === "space-mark" ? "保留／取消格" : selection.kind === "note" ? "文字註記" : selection.kind === "path" ? "動線箭頭" : selection.kind === "floor" ? "場館外框" : "非一般攤位區"}</small><b>{selection.kind === "floor" ? layout.template : selectedSlot?.code ?? selectedPillar?.id ?? selectedAccess?.id ?? (selectedService && (selectedService.label || MAP_FACILITY_TYPE_LABELS[selectedService.kind])) ?? (selectedSpaceMark && MAP_SPACE_MARK_LABELS[selectedSpaceMark.kind]) ?? selectedNote?.text ?? (selectedPath && `動線箭頭 ${selection.kind === "path" ? selection.itemIndex + 1 : ""}`) ?? selectedLandmark?.label ?? "未命名"}</b></div>
           {selectedSlot && selectedSlotSelection && <><label className={styles.wide}><span>攤位代碼</span><input {...trimmedField(selectedSlot.code, (next) => commit((draft) => { draft.rows[selectedSlotSelection.rowIndex].slots[selectedSlotSelection.itemIndex].code = next; }, `field:${activeKey}:code`))} /></label><label className={styles.wide}><span>所屬排標籤</span><input {...trimmedField(layout.rows[selectedSlotSelection.rowIndex].label, (next) => updateRow(selectedSlotSelection.rowIndex, { label: next }, `row:${selectedSlotSelection.rowIndex}:label`))} /></label><label className={styles.wide}><span>所屬排方向</span><select value={layout.rows[selectedSlotSelection.rowIndex].orientation} onChange={(event) => updateRow(selectedSlotSelection.rowIndex, { orientation: event.target.value as MapOrientation })}><option value="vertical">直排</option><option value="horizontal">橫排</option></select></label></>}
           {selectedPillar && selectedPillarSelection && <label className={styles.wide}><span>柱子代號</span><input {...trimmedField(selectedPillar.id, (next) => commit((draft) => { draft.pillars[selectedPillarSelection.itemIndex].id = next; }, `field:${activeKey}:id`))} /></label>}
