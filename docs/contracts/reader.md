@@ -704,6 +704,7 @@ Reader 的互動與可還原狀態都掛在根路徑的 query string，不建立
 - 不存在或未發布活動仍顯示 fail-closed 提示，渲染後加 noindex；切回有效活動／首頁時清除。控制面的 noindex 不由 Reader 管理。
 - 共用 Reader 原始 HTML 提供品牌 metadata 與活動摘要，不硬寫首頁 canonical／og:url 給所有 query。React 啟動後取代摘要；活動／社團介紹的原始 HTML 則已有專屬 metadata、絕對 canonical 與 OG／Twitter Card；分享圖的規則見[資料傳輸契約](./reader.md#公開搜尋介紹頁)。
 - 活動有別稱時（[ADR-0068](../adr/0068-published-event-settings-are-declared-amendments.md)），活動介紹的 title 在正式名稱後以括號附第一個別稱，description 與可見內容列出全部別稱，Event JSON-LD 以 `alternateName` 列出同一份清單；社團介紹的 title 以第一個別稱作為活動短稱。Reader 對同一活動／社團套用同一份 metadata。沒有別稱的活動輸出不變；首頁活動清單與地圖畫面維持正式名稱。
+- 主辦填了活動時間時，活動介紹在活動網站連結下方依填寫順序逐項列出名稱與時間（`09:30–10:30`，沒有結束時間時只列開始）；沒有填寫就不顯示。項目名稱是主辦原文，不翻譯，也不寫入 JSON-LD。
 - 社團介紹的 title 為「社團名稱｜活動短稱 M/D 攤位、攤位｜場刊 Map」，只取有效配置：日期與攤位取最早一個有效配置那一天。完全沒有有效配置時，改用最早一筆失效配置的活動日與攤位並附「已移動攤位」或「已取消參展」，網址與 canonical 不變。description 依活動日列出全部攤位，失效配置帶同樣的狀態用詞，日期寫成完整年月日；活動介紹的 description 也使用完整年月日。社團介紹的攤位列不論活動以 ISO 或月日標籤發布，日期都寫成「11月7日（六）」。活動介紹名單中同名的社團以同一組日期與攤位區分。Reader 選取社團時以同一份已審核配置產生相同的 title 與 description（[circle catalog 契約](./reader.md#社團目錄)的失效配置呈現）。
 - sitemap 僅列首頁、已發布活動介紹與 `/portal/`；社團介紹由活動介紹頁連結，不逐一列入。不列 Reader 互動變體、控制面或個人資料；隨同一次 build 更新。不捏造 lastmod。
 - Pages production origin 繼續可用於 smoke，canonical 指向正式網域。canonical 是搜尋提示，不保證搜尋引擎收錄或選擇結果。
@@ -809,7 +810,7 @@ Reader 的互動與可還原狀態都掛在根路徑的 query string，不建立
 
 活動及社團介紹 HTML、首頁未執行 JS 的活動摘要與 sitemap 由 Function 依目前發布的版本即時產生（[`functions/_discovery.ts`](../../functions/_discovery.ts)、[`functions/_published-events-html.ts`](../../functions/_published-events-html.ts)，#546），每個版本在同一個 isolate 只產生一次；build 只記錄頁面腳本的資產標籤（`discovery-assets.json`）。HTML 僅投影 reviewed base 的社團名稱、配置及活動 reference；不讀取或靜態保存社團 overlay、圖片、聯絡資料、收藏或行程。新增或更正已發布活動只換發布版本，不需要重新 build。
 
-介紹頁 HTML 經既有 Function 加上每次回應的 CSP nonce（ADR-0074）。社團頁另依 [ADR-0077](../adr/0077-circle-share-images-follow-published-media.md) 唯讀取得分享縮圖，不重建 overlay 或寫入資料。Event JSON-LD 僅使用可解析的活動日日期與既有場館／主辦名稱、網址，活動有別稱時以 `alternateName` 列出；`image` 使用活動圖片（[ADR-0070](../adr/0070-event-images-are-published-by-approval-under-their-hash.md)），沒有時使用下段的品牌分享圖。pinned 場館記錄有地址時，`location[].address` 輸出 `PostalAddress`：從官方地址文字拆出郵遞區號、縣市（`addressRegion`）、鄉鎮市區（`addressLocality`）與其餘街道（`streetAddress`），`addressCountry` 為 `TW`，拆不出縣市時整段作為 `streetAddress`。地址只出現在 JSON-LD，不加到頁面文字。沒有地址的舊 pin 省略地址；售票、表演者、活動狀態與開場時間沒有資料，一律省略，不保證 rich result 資格。
+介紹頁 HTML 經既有 Function 加上每次回應的 CSP nonce（ADR-0074）。社團頁另依 [ADR-0077](../adr/0077-circle-share-images-follow-published-media.md) 唯讀取得分享縮圖，不重建 overlay 或寫入資料。Event JSON-LD 僅使用可解析的活動日日期與既有場館／主辦名稱、網址，活動有別稱時以 `alternateName` 列出；`image` 使用活動圖片（[ADR-0070](../adr/0070-event-images-are-published-by-approval-under-their-hash.md)），沒有時使用下段的品牌分享圖。pinned 場館記錄有地址時，`location[].address` 輸出 `PostalAddress`：從官方地址文字拆出郵遞區號、縣市（`addressRegion`）、鄉鎮市區（`addressLocality`）與其餘街道（`streetAddress`），`addressCountry` 為 `TW`，拆不出縣市時整段作為 `streetAddress`。地址只出現在 JSON-LD，不加到頁面文字。沒有地址的舊 pin 省略地址；售票、表演者與活動狀態沒有資料，活動時間的項目名稱由主辦自訂、無法判定哪一項是開場，一律省略，不保證 rich result 資格。
 
 FF47 的舊資料沒有 Organizer 候選及身分分組檔。除原始固定 pin 外，僅允許 #395 的固定地址補齊 pin `44c437efc9133e1a37a68b93f3ed3e49175684e2` 省略分組檔；其七份非場館檔案 bytes 與原 pin 相同，場館只補上已公開的地址及出處。其他新 commit／活動仍須提供分組檔；本次不建立候選、不變更既有身分、攤位或歷史核准紀錄。
 

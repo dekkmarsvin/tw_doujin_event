@@ -117,6 +117,14 @@ test("an event without aliases names itself only by its official name", () => {
   assert.doesNotMatch(html, /別稱|alternateName/);
 });
 
+test("the event page lists the organizer's times, and nothing when there are none", () => {
+  const schedule = [{ label: "社團入場", start: "09:30", end: "10:30" }, { label: "活動 <結束>", start: "16:00" }];
+  const lists = (value) => nodes(parse(discoveryPages(value, catalog).get("/events/sample/"))).filter((node) => node.tagName === "dl");
+  const [list] = lists({ ...event, schedule });
+  assert.deepEqual(list.childNodes.map((row) => row.childNodes.map(text)), [["社團入場", "09:30–10:30"], ["活動 <結束>", "16:00"]]);
+  assert.equal(lists(event).length, 0);
+});
+
 // ADR-0068: aliases are what organizers and readers call the event. They name
 // it on its own pages; the homepage list and the map keep the official name.
 test("aliases name the event on its pages, the same in text and schema", () => {

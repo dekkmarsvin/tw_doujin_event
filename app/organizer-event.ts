@@ -1,4 +1,5 @@
 import { EVENT_ALIAS_MAX_COUNT, EVENT_ALIAS_MAX_LENGTH, eventAliasProblems } from "./event-aliases";
+import { EVENT_SCHEDULE_MAX_COUNT, eventScheduleItemProblem, parseEventSchedule, type EventScheduleItem } from "./event-schedule";
 import { parseEventImage, type EventImage } from "./event-image";
 
 /** An event member; every member has the same rights (#546). */
@@ -46,6 +47,8 @@ export type OrganizerEventDraft = {
     /** 活動圖片 (#396). Absent when there is none, for the same reason. */
     image?: EventImage;
     days: OrganizerEventDay[];
+    /** 活動時間. Absent when there is none, for the same reason. */
+    schedule?: EventScheduleItem[];
   };
   venue: {
     assignments: OrganizerVenueAssignment[];
@@ -269,6 +272,8 @@ export function parseOrganizerEventDraft(value: unknown): OrganizerEventDraft | 
   const aliases = (value.event.aliases ?? []).map(text).filter(Boolean);
   const image = value.event.image === undefined ? undefined : parseEventImage(value.event.image);
   if (image === null) return null;
+  const schedule = parseEventSchedule(value.event.schedule ?? []);
+  if (!schedule) return null;
   const days: OrganizerEventDay[] = [];
   for (const day of value.event.days) {
     if (!record(day)) return null;
@@ -315,7 +320,7 @@ export function parseOrganizerEventDraft(value: unknown): OrganizerEventDraft | 
   }
   return {
     schema: "organizer-event-draft/1",
-    event: { id: eventId, name, ...(aliases.length > 0 ? { aliases } : {}), ...(image ? { image } : {}), days },
+    event: { id: eventId, name, ...(aliases.length > 0 ? { aliases } : {}), ...(image ? { image } : {}), days, ...(schedule.length > 0 ? { schedule } : {}) },
     venue: { assignments },
     officialSource: { label: text(value.officialSource.label), url: sourceUrl },
     ...(references ? { references } : {}),
@@ -362,6 +367,14 @@ export function validateOrganizerEventDraft(draft: OrganizerEventDraft): Organiz
     }
     if (dayIds.has(day.id)) add({ severity: "error", step: "event", code: "duplicate_day", row: row + 1, target: `event.days.${row}.id`, message: `活動日 ${day.id} 重複。` });
     dayIds.add(day.id);
+  });
+  // Judged as saved, like aliases: a row left blank drops out.
+  const schedule = draft.event.schedule ?? [];
+  if ((parseEventSchedule(schedule)?.length ?? 0) > EVENT_SCHEDULE_MAX_COUNT) add({ severity: "error", step: "event", code: "too_many_schedule_items", target: "event.schedule", message: `活動時間最多 ${EVENT_SCHEDULE_MAX_COUNT} 項。` });
+  schedule.forEach((row, index) => {
+    const item = parseEventSchedule([row])?.[0];
+    const problem = item && eventScheduleItemProblem(item);
+    if (problem) add({ severity: "error", step: "event", code: "invalid_schedule_item", row: index + 1, target: `event.schedule.${index}`, message: `活動時間 ${index + 1}：${problem}` });
   });
   if (draft.venue.assignments.length === 0) add({ severity: "error", step: "venue", code: "missing_venue", target: "venue.assignments", message: "至少需要一個場地。" });
   const spaces = new Set<string>();

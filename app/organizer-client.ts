@@ -10,6 +10,7 @@ import type {
   OrganizerValidationIssue,
 } from "./organizer-event";
 import type { OrganizerImportMapping, OrganizerNormalizedImportRow } from "./organizer-import";
+import type { EventScheduleItem } from "./event-schedule";
 import type { OrganizerAmendmentSettings, OrganizerAmendmentSettingsImpact } from "./organizer-amendment-settings";
 import type { EventMapLayout } from "./event-map";
 import type { EventImage } from "./event-image";
@@ -157,6 +158,7 @@ export type OrganizerAmendmentDetail = {
       id: string; name: string; aliases?: string[];
       image?: { url: string; width: number; height: number };
       days: Array<{ id: string; label: string; dateLabel: string }>;
+      schedule?: EventScheduleItem[];
       areas: Array<{ id: string; label?: string; name?: string }>;
     };
     official: { days: Array<{ day: string | number; booths: Array<{ codes: string[]; name: string; areaId?: string }> }> };
