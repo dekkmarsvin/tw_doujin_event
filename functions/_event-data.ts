@@ -44,8 +44,9 @@ function conditional(request: Request, etag: string, body: () => BodyInit | null
 export async function eventIndexResponse(env: Pick<PortalEnv, "EVENT_DATA">, request: Request) {
   const object = await env.EVENT_DATA.get(EVENT_INDEX_KEY);
   if (!object) return new Response("Not found", { status: 404 });
-  const text = await object.text();
-  parseEventIndex(JSON.parse(text));
+  const stored = await object.text();
+  const { withdrawn, ...published } = parseEventIndex(JSON.parse(stored));
+  const text = withdrawn ? JSON.stringify(published) : stored;
   return conditional(request, object.httpEtag, () => text);
 }
 

@@ -16,7 +16,7 @@ import { parseEventDefinition, type EventDefinition } from "../app/event-catalog
 import type { HostedThumbnailStore } from "../app/hosted-thumbnails";
 import type { MapContributionFileStore } from "../app/map-contribution-files";
 import { readEntryJson, readEventIndex, readEventJson } from "./_event-data";
-import { createR2AmendmentBaselineLoader, publishApprovedSnapshot } from "../app/event-data-publisher";
+import { createR2AmendmentBaselineLoader, publishApprovedSnapshot, setEventWithdrawn } from "../app/event-data-publisher";
 
 /**
  * Wires the framework-agnostic portal handlers to the Pages runtime: D1, the
@@ -306,6 +306,10 @@ function portalDependencies(context: { request: Request; env: PortalEnv }): Port
   return {
     loadPublishedAmendmentBaseline: env.ORGANIZER_PUBLICATION_MODE === "r2" ? createR2AmendmentBaselineLoader(env.EVENT_DATA) : undefined,
     publishApprovedEvent: env.ORGANIZER_PUBLICATION_MODE === "r2" ? (source, beforeWrite) => publishApprovedSnapshot(env.EVENT_DATA, source, Date.now, beforeWrite) : undefined,
+    eventVisibility: {
+      withdrawn: async () => (await readEventIndex(env)).withdrawn ?? [],
+      setWithdrawn: (id, withdrawn) => setEventWithdrawn(env.EVENT_DATA, id, withdrawn),
+    },
     repository,
     sendMail: async (message) => {
       const event = { event: "portal.mail", mailType: message.purpose };

@@ -208,6 +208,7 @@
 - 管理者名冊與網站設定：`admin.added`、`admin.removed`、`site_settings.updated`
 - 帳號：`account.disabled`、`account.deleted`（刪除完成後只留下已塗銷紀錄）
 - 主辦單位工作區：`organizer_event.created`、`organizer_event.owner_granted_on_create`（建立者即負責人時的直接授予）、`organizer_event.invitation_failed`、`organizer_event.updated`、`organizer_event.onboarding_completed`、`organizer_event.import_replaced`、`organizer_event.map_created`／`organizer_event.map_updated`／`organizer_event.map_background_updated`、`organizer_event.owner_invite`／`organizer_event.owner_resend`／`organizer_event.owner_revoke`（成員邀請、重寄與撤銷）、`organizer_event.image_uploaded`、`organizer_event.submitted`、`organizer_event.approved`／`organizer_event.changes_requested`／`organizer_event.reopened`、`organizer_event.deleted`（刪除草稿；記版本、活動代碼與是否為修正，不留草稿內容）、`organizer_publication.retried`
+- 活動公開狀態：`event.withdrawn`、`event.restored`（只記活動代碼）
 - 場館與 reference：`organizer_venue.created`、`organizer_venue_space.created`、`organizer_reference.created`、`organizer_reference.address_completed`（場館記錄補上地址；記候選 id 與記錄種類，或獨立管理入口的 shared 範圍與種類，不複製地址）、獨立管理入口的 `organizer_reference.edited`／`organizer_reference.revised`／`organizer_reference.deleted`
 - 已發布活動修正：`organizer.amendment.create`、`organizer.amendment.save`（在修正 revision 的同一 batch 寫入）
 - 活動申請審核：`organizer_application.approved`／`organizer_application.rejected`（同一 batch，只記審核者、申請識別與動作；不複製理由或申請內容）；核准授權沿用 `organizer_event.owner_granted_on_create`。

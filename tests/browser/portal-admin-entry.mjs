@@ -107,6 +107,7 @@ async function open(role, entry = "/admin", pendingService = false, viewport, ev
           workspace: { mode: "binder", onboardingCompletedAt: now, resume: { guidedTask: "identity_source", section: "event" },
             readiness: { completed: 5, total: 5, suggestedNextSection: "review", blockers: [], sections: ["event", "venue", "import", "map", "review"].map(id => ({ id, state: "complete" })) } } });
       }
+      if (path === "/api/admin/events/withdrawn") return reply({ events: [] });
       if (path === "/api/admin/site-settings") {
         if (settingsFailure) return reply({ error: "無法取得網站設定。" }, 503);
         if (method === "PUT") {

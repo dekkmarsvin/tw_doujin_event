@@ -33,6 +33,7 @@ test("only a listed admin reaches the admin routes", async () => {
     ["GET", "/api/admin/overrides?q=北風"], ["POST", "/api/admin/overrides", {}], ["GET", `/api/admin/circles/${NORTH}`],
     ["GET", "/api/admin/admins"], ["POST", "/api/admin/admins", {}],
     ["GET", "/api/admin/accounts?email=owner@example.test"], ["GET", "/api/admin/accounts?circle=北風"], ["POST", "/api/admin/accounts", {}],
+    ["GET", "/api/admin/events/withdrawn"], ["POST", "/api/admin/events/sample/visibility", { public: false }],
     ["GET", "/api/admin/references"], ["POST", "/api/admin/references", {}],
   ];
   for (const [method, path, body] of routes) {
@@ -92,6 +93,42 @@ test("a claim is decided only through its own event", async () => {
   const claimId = await claim(member, OTHER_EVENT_CIRCLE, "sample-two");
   assert.equal((await decide(claimId, "approve", "sample")).status, 404);
   assert.equal((await decide(claimId, "approve", "sample-two")).status, 200);
+});
+
+test("an event taken out of public view stops everywhere for readers, and comes back as it was", async () => {
+  // `member` was approved for this circle above.
+  const edit = (saleInfo) => api.call("PUT", `/api/circle/${OTHER_EVENT_CIRCLE}/overrides?event=sample-two`, { cookie: member, body: { fields: { saleInfo } } });
+  assert.equal((await edit("停止前的內容")).status, 200);
+  const before = await api.readerFile("index.json");
+  const setPublic = (eventId, visible) => api.call("POST", `/api/admin/events/${eventId}/visibility`, { cookie: admin, body: { public: visible } });
+  const hidden = async () => (await (await api.call("GET", "/api/admin/events/withdrawn", { cookie: admin })).json()).events.map(({ definition }) => definition.id);
+
+  assert.equal((await setPublic("unknown", false)).status, 404);
+  assert.equal((await setPublic("sample-two", undefined)).status, 400);
+  assert.equal((await setPublic("sample-two", false)).status, 200);
+  assert.equal((await setPublic("sample-two", false)).status, 200, "stopping twice is harmless");
+  const index = await api.readerFile("index.json");
+  assert.deepEqual(index.events.map(({ eventId }) => eventId), ["sample"]);
+  assert.doesNotMatch(JSON.stringify(index), /sample-two/, "readers are not told what was withdrawn");
+  assert.equal(await api.readerFile("sample-two", "circles.json"), null);
+  assert.equal(await api.readerFile("sample-two", "v/1/circles.json"), null);
+  await assert.rejects(published(OTHER_EVENT_CIRCLE, "sample-two"), /overlay 404/);
+  assert.equal((await edit("停止後")).status, 404);
+  assert.deepEqual(await hidden(), ["sample-two"]);
+  assert.equal((await setPublic("sample", false)).status, 409, "readers always have one event to open");
+
+  assert.equal((await setPublic("sample-two", true)).status, 200);
+  assert.deepEqual(await api.readerFile("index.json"), before);
+  assert.equal((await published(OTHER_EVENT_CIRCLE, "sample-two")).saleInfo, "停止前的內容");
+
+  // Content deleted just as the event was withdrawn does not return with it.
+  assert.equal((await setPublic("sample-two", false)).status, 200);
+  await api.database.prepare("DELETE FROM circle_overrides WHERE event_id = 'sample-two' AND circle_id = ?1").bind(OTHER_EVENT_CIRCLE).run();
+  assert.equal((await setPublic("sample-two", true)).status, 200);
+  assert.equal(await published(OTHER_EVENT_CIRCLE, "sample-two"), undefined);
+  assert.deepEqual(await hidden(), []);
+  const { results } = await api.database.prepare("SELECT action FROM audit_log WHERE subject_type = 'event' ORDER BY at, rowid").all();
+  assert.deepEqual(results.map(({ action }) => action), ["event.withdrawn", "event.restored", "event.withdrawn", "event.restored"]);
 });
 
 test("roster changes take effect on the next request", async () => {

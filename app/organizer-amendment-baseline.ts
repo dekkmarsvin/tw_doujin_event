@@ -25,7 +25,7 @@ export type OrganizerAmendmentBaseline = {
   maps: Artifacts["snapshot"]["maps"];
 };
 export class AmendmentBaselineError extends Error {
-  constructor(public code: "amendment_baseline_changed" | "amendment_publication_pending" | "amendment_baseline_unavailable",
+  constructor(public code: "amendment_baseline_changed" | "amendment_publication_pending" | "amendment_baseline_unavailable" | "event_withdrawn",
     message: string, public status: 409 | 503 = 409) { super(message); }
 }
 export async function readOrganizerAmendmentBaseline(json: string) {

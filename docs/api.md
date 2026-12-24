@@ -87,6 +87,8 @@
 | GET／POST | `/api/admin/admins` | 管理者 | `listAdmins`、`manageAdmin` | 保留 |
 | GET | `/api/admin/accounts?email=` 或 `?circle=` | 管理者 | `readAdminAccountDetail`、`searchAdminAccountsByCircle` | 保留 |
 | POST | `/api/admin/accounts` | 管理者 | `disableAccount` | 保留 |
+| GET | `/api/admin/events/withdrawn` | 管理者 | `listWithdrawnEvents` | 新增：已停止公開的活動 |
+| POST | `/api/admin/events/:eventId/visibility` | 管理者 | `setEventPublic` | 新增：body `{ public }`，停止或恢復公開；只改寫 `index.json` |
 | GET／PUT | `/api/admin/site-settings` | 管理者 | `readAdminSiteSettings`、`saveAdminSiteSettings` | 修改：`AdminSiteSettings` 移除 `publicationMode`、`publicationActivities`，設定移除 `publicationEnabled` 與兩個通知開關 |
 | POST | `/api/admin/service-check` | 管理者 | `requestAdminServiceCheck` | 修改：寫入請求後的背景工作檢查寄信與發布。`services` 另有 `reader`、`notifications`，由每小時檢查寫入（#580） |
 | GET／PUT | `/api/admin/notification-preferences` | 管理者 | `readNotificationPreferences`、`saveNotificationPreferences` | **已刪除**（階段 5c） |

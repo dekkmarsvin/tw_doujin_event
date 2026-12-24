@@ -79,7 +79,7 @@ export type OrganizerEventSummary = {
 export type OrganizerEventDetail = {
   claimReviewAvailable?: boolean;
   publicationAvailable?: boolean;
-  event: OrganizerEventSummary & { eventIdLocked: boolean };
+  event: OrganizerEventSummary & { eventIdLocked: boolean; /** An admin took the published event out of public view. */ withdrawn?: boolean };
   draft: OrganizerEventDraft;
   venueCatalog: OrganizerVenueCatalog;
   referenceCatalog?: OrganizerReferenceCatalog;

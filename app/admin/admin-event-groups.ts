@@ -8,6 +8,8 @@ export type AdminEventGroup = {
   eventId: string | null;
   name: string;
   published: EventDefinition | null;
+  /** Taken out of public view; it can be restored as it was. */
+  withdrawn?: boolean;
   editions: OrganizerEventSummary[];
   calendar: { start: string | null; end: string | null; label: string };
 };
@@ -38,10 +40,14 @@ export function editionStandings(group: AdminEventGroup) {
 }
 
 /** Published dates stay attached to the public edition while each workspace keeps its own dates. */
-export function groupAdminEvents(candidates: readonly OrganizerEventSummary[], published: readonly EventDefinition[], today: string): AdminEventGroup[] {
+export function groupAdminEvents(candidates: readonly OrganizerEventSummary[], published: readonly EventDefinition[], today: string,
+  withdrawn: readonly EventDefinition[] = []): AdminEventGroup[] {
   const groups = new Map<string, AdminEventGroup>();
   for (const event of published) groups.set(`event:${event.id}`, {
     id: `event:${event.id}`, eventId: event.id, name: event.name, published: event, editions: [], calendar: eventCalendar(event),
+  });
+  for (const event of withdrawn) groups.set(`event:${event.id}`, {
+    id: `event:${event.id}`, eventId: event.id, name: event.name, published: null, withdrawn: true, editions: [], calendar: eventCalendar(event),
   });
   for (const group of groupOrganizerEvents(candidates)) {
     const existing = groups.get(group.id);

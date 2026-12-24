@@ -33,7 +33,12 @@ export type EventIndexEntry = {
   sourceFiles?: string[];
 };
 
-export type EventIndex = { schema: typeof EVENT_INDEX_SCHEMA; registry?: string; events: EventIndexEntry[] };
+/**
+ * `withdrawn` holds the entries an admin took out of public view, as they were
+ * published. Only `events` is public: nothing in `withdrawn` is served or
+ * listed to readers, and restoring moves the entry back.
+ */
+export type EventIndex = { schema: typeof EVENT_INDEX_SCHEMA; registry?: string; events: EventIndexEntry[]; withdrawn?: EventIndexEntry[] };
 
 /** The part of an R2 binding the bucket layout needs. */
 export type EventDataBucket = {
@@ -61,8 +66,9 @@ export function parseEventIndex(value: unknown): EventIndex {
   const index = value as Partial<EventIndex> | null;
   if (!index || index.schema !== EVENT_INDEX_SCHEMA || !Array.isArray(index.events)) throw new Error("Event index has an unknown shape.");
   if (index.registry !== undefined && (typeof index.registry !== "string" || !SAFE_ID.test(index.registry))) throw new Error("Event index has an invalid registry version.");
+  if (index.withdrawn !== undefined && !Array.isArray(index.withdrawn)) throw new Error("Event index has an unknown shape.");
   const seen = new Set<string>();
-  for (const entry of index.events) {
+  for (const entry of [...index.events, ...(index.withdrawn ?? [])]) {
     if (!entry || typeof entry.eventId !== "string" || !SAFE_ID.test(entry.eventId) || seen.has(entry.eventId)) throw new Error("Event index names an invalid event.");
     if (typeof entry.version !== "string" || !SAFE_ID.test(entry.version)) throw new Error(`Event index has an invalid version for ${entry.eventId}.`);
     for (const list of [entry.files, entry.sourceFiles ?? []]) {

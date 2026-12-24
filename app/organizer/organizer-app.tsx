@@ -414,7 +414,8 @@ function OrganizerWorkspace({ session, eventSlot, onEvent }: { onEvent: (event: 
           if (target === "review") chooseSection("review");
           else requestNavigation(target === "circles" ? "開啟社團管理" : "開啟成員與權限", () => setSurface(target));
         }} />}
-      {surface === "data" && detail?.event.status === "published" && <div className={styles.guideBanner}>
+      {detail?.event.withdrawn && <p role="status" className={styles.notice}>這場活動目前停止公開。需要恢復時，請聯絡網站管理者。</p>}
+      {surface === "data" && detail?.event.status === "published" && !detail.event.withdrawn && <div className={styles.guideBanner}>
         <div><strong>修正已發布名單</strong><p>建立修正草稿，原本的公開活動會持續提供，直到新版核准並完成發布。</p></div>
         <button type="button" disabled={startingAmendment} onClick={() => {
           setStartingAmendment(true); setNotice({ kind: "busy", message: "正在核對已發布版本…" });

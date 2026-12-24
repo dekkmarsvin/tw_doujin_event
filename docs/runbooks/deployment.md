@@ -213,7 +213,7 @@ npx wrangler pages deployment tail https://<deployment-id>.tw-catalog.pages.dev 
 
 已發布活動存在 R2 bucket `tw-doujin-event-data`（preview：`tw-doujin-event-data-preview`），由 Pages Functions 以原本的 `/data/events/…` 路徑提供（#546）。bucket 不開公開網域。
 
-- `index.json`：已發布活動與讀者看到的順序，每場記錄目前版本、檔案清單、活動定義、reference records 與發布它的核准來源，另記錄目前的社團配號表版本。這是唯一的版本指標。
+- `index.json`：已發布活動與讀者看到的順序，每場記錄目前版本、檔案清單、活動定義、reference records 與發布它的核准來源，另記錄目前的社團配號表版本。這是唯一的版本指標。管理者停止公開的活動移到同檔的 `withdrawn`，不對外回傳。瀏覽器測試會從正式站下載 `ff47`，停止公開 FF47 前要先改測試來源，否則每個 PR 的瀏覽器測試都會失敗。
 - `events/<eventId>/<version>/<file>`：各版本的公開檔案，寫入後不再修改，舊版本保留。
 - `events/<eventId>/<version>/source/`：下一次更正要讀的發布輸入（社團分組），不對外提供。
 - `registry/<version>/`：社團配號表（`allocations.json`、`evidence.json`）。
@@ -249,7 +249,7 @@ npx wrangler r2 object get tw-doujin-event-data/history/index-<版本>.json --fi
 npx wrangler r2 object put tw-doujin-event-data/index.json --file index.json --content-type application/json --remote
 ```
 
-回滾後，之後發布的版本與它們配發的社團 ID 都不再生效；這段期間核准的活動或更正要重新核准。
+回滾後，之後發布的版本與它們配發的社團 ID 都不再生效；這段期間核准的活動或更正要重新核准。**停止公開也會被回滾**：復原較早的 index 前，先看目前的 `withdrawn`，回滾後再到管理頁重新停止那些活動。
 
 ## 首次啟用
 
