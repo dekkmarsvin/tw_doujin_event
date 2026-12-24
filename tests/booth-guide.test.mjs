@@ -4,6 +4,8 @@ import { createServer } from "vite";
 
 const vite = await createServer({ configFile: false, root: process.cwd(), server: { middlewareMode: true }, appType: "custom", environments: { ssr: {} }, logLevel: "silent" });
 const { cardGeometry, cardPointToMap, pointOnRoute, routePoints } = await vite.environments.ssr.runner.import("/app/booth-guide/card.ts");
+const { calloutGeometry } = await vite.environments.ssr.runner.import("/app/booth-guide/callout.ts");
+const { boothFacts } = await vite.environments.ssr.runner.import("/app/booth-guide/post.ts");
 const { guidePlacements } = await vite.environments.ssr.runner.import("/app/booth-guide/placements.ts");
 after(() => vite.close());
 
@@ -73,4 +75,29 @@ test("all existing formats keep the QR within the map with and without a picture
   for (const format of ["portrait", "square", "landscape"]) for (const picture of [scene.picture, null]) {
     assertReferencesVisible({ ...scene, picture, settings: { ...scene.settings, format } });
   }
+});
+
+test("the callout stays on the map and never covers its own booth, wherever the booth is", () => {
+  const slots = [[0, 0], [1172, 0], [0, 1380], [1172, 1380], [600, 700], [600, 1100]].map(([x, y], i) => ({ code: `A${i}`, rect: { x, y, width: 28, height: 18 } }));
+  for (const size of [{ width: 1200, height: 1400 }, { width: 2400, height: 1696 }, { width: 1200, height: 5000 }]) for (const { rect } of slots) {
+    for (const bubble of [{ width: 420, height: 234 }, { width: 596, height: 310 }]) {
+      const g = calloutGeometry({ layout: { ...size, rows: [{ label: "A", orientation: "vertical", slots }] }, slot: rect, bubble, qrModules: 45 });
+      assert.ok(!intersects(g.box, g.target), "the booth stays visible");
+      for (const r of [g.box, g.target]) {
+        assert.ok(contains(g.panel, { x: Math.ceil(r.x), y: Math.ceil(r.y) }) && contains(g.panel, { x: Math.floor(r.x + r.width), y: Math.floor(r.y + r.height) }));
+      }
+      assert.ok(g.panel.y + g.panel.height < g.footer.y);
+    }
+  }
+});
+
+test("the post names the chosen day and venue and links the circle's public page", () => {
+  const event = { id: "ff47", name: "Fancy Frontier 47", eventEndsAt: "2026-08-23T23:59:59+08:00",
+    days: [{ id: 1, label: "DAY 1", dateLabel: "8月21日・五" }, { id: 2, label: "DAY 2", dateLabel: "8月22日・六" }] };
+  const venue = { venueName: "爭艷館", venueSpaceName: "全館" };
+  const facts = boothFacts(event, 2, venue, "mine", "zh-Hant");
+  assert.deepEqual([facts.day, facts.date, facts.venue, facts.hashtag], ["DAY 2", "8/22（六）", "爭艷館", "#FancyFrontier47"]);
+  assert.match(facts.url, /^https:\/\/[^?]+\/ff47\/circles\/mine\/$/);
+  assert.equal(boothFacts({ ...event, aliases: ["FF 47"] }, 2, venue, "mine", "ja").hashtag, "#FF47");
+  assert.equal(boothFacts({ ...event, days: [event.days[1]] }, 2, venue, "mine", "en").day, "");
 });

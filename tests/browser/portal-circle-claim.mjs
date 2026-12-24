@@ -361,19 +361,22 @@ try {
   await guideEntry.click();
   const guide = circle.getByRole("dialog", { name: "製作攤位導引圖", exact: true });
   await guide.getByRole("button", { name: "下載 PNG", exact: true }).waitFor();
-  assert.equal(await guide.getByRole("textbox", { name: "卡片標題", exact: true }).inputValue(), CIRCLE_NAME);
+  assert.match(await guide.getByRole("textbox", { name: "貼文文字", exact: true }).inputValue(), new RegExp(CIRCLE_NAME));
   await guide.getByRole("button", { name: "更換社團圖片", exact: true }).waitFor();
   const guideDay = guide.getByRole("combobox", { name: "日期與攤位", exact: true });
   assert.equal(await guideDay.locator("option").count(), 2, "only this circle's two placements are offered");
   await guideDay.selectOption({ index: 1 });
   await guide.getByRole("button", { name: "更換社團圖片", exact: true }).waitFor();
-  assert.match(await guide.getByRole("textbox", { name: "日期與場地", exact: true }).inputValue(), /9月2日/);
+  assert.match(await guide.getByRole("textbox", { name: "貼文文字", exact: true }).inputValue(), /^9\/2（/, "the post follows the chosen day");
   const pngDownload = circle.waitForEvent("download");
   await guide.getByRole("button", { name: "下載 PNG", exact: true }).click();
   const pngBytes = await readFile(await (await pngDownload).path());
   assert.deepEqual([pngBytes.readUInt32BE(16), pngBytes.readUInt32BE(20)], [1080, 1350], "the prefilled image remains exportable");
   // Local replacements use the same allowed image sources as the map snapshot.
   await guide.locator('input[type="file"]').setInputFiles({ name: "guide.png", mimeType: "image/png", buffer: png(160, 160) });
+  await journey.capture(circle, "portal-booth-callout");
+  await guide.getByRole("button", { name: /^入口路線/ }).click();
+  assert.equal(await guide.getByRole("textbox", { name: "卡片標題", exact: true }).inputValue(), CIRCLE_NAME);
   await guide.getByRole("button", { name: "畫路線", exact: true }).click();
   let guideCanvas = await guide.locator("canvas").boundingBox();
   await circle.mouse.click(guideCanvas.x + guideCanvas.width * .65, guideCanvas.y + guideCanvas.height * .6);
