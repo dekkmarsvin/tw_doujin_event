@@ -19,6 +19,7 @@ import { DEFAULT_BACKGROUND_OPACITY, NUDGE_STEPS, mapEditorPreferenceStorage, re
 import { editSegmentFrame, replaceSegment, segmentCodeRange, segmentNaming, type SegmentNaming } from "./map-segment-edit";
 import { UiIcon } from "./ui-icons";
 import { DRAG_THRESHOLD_PX, FACILITY_TOOLS, PLACEMENT_LABELS, areaLabelForKind, defaultAreaLabel, isAreaFacilityTool, isPointFacilityTool, resolveFacilityPlacement, type FacilityTool, type PlacementTool } from "./map-placement-tool";
+import { applyVenueBuilding, type VenueBuilding } from "./venue-buildings";
 import { MapAccessBadge, MapMarkerText, MapServiceBadge, MapSpaceMarkDrawing } from "./map-marker-icons";
 import { MAP_FACILITY_TYPE_LABELS, isDrawnAreaKind } from "./map-facility-directory";
 import { MAP_SPACE_MARK_KINDS, MAP_SPACE_MARK_LABELS, type MapSpaceMarkKind } from "./event-map";
@@ -89,6 +90,8 @@ type Props = {
   focusTarget?: MapEditorFocusTarget | null;
   scope?: MapBoothScope | null;
   areaLabels?: Record<string, string>;
+  /** The hall's own walls and pillars, when they have been drawn for this space. */
+  venueBuilding?: VenueBuilding | null;
   onChange: (layout: EventMapLayout, authoring: MapAuthoringState) => void;
 };
 
@@ -249,7 +252,7 @@ function findFocusSelection(layout: EventMapLayout, target: MapEditorFocusTarget
 
 type EditorSnapshot = { layout: EventMapLayout; authoring: MapAuthoringState };
 
-export default function MapLayoutEditor({ layout, title, headerTabs, planMenu, nextAction, overlay, save, saveButtonRef, authoring = EMPTY_MAP_AUTHORING, backgroundImageUrl, recognitionEnabled = false, recognitionPaused = false, focusTarget, scope, areaLabels = {}, onChange }: Props) {
+export default function MapLayoutEditor({ layout, title, headerTabs, planMenu, nextAction, overlay, save, saveButtonRef, authoring = EMPTY_MAP_AUTHORING, backgroundImageUrl, recognitionEnabled = false, recognitionPaused = false, focusTarget, scope, areaLabels = {}, venueBuilding, onChange }: Props) {
   const areaName = (id: string) => Object.hasOwn(areaLabels, id) ? areaLabels[id] : id;
   const [preferences, setPreferences] = useState(() => readMapEditorPreferences(mapEditorPreferenceStorage()));
   // Held in a ref as well as in state: the pointer handler below runs on the
@@ -744,6 +747,13 @@ export default function MapLayoutEditor({ layout, title, headerTabs, planMenu, n
     setSelections([]);
     setSelectedGuideId(null);
     setFacilityTool(facilityTool === tool ? null : tool);
+  };
+
+  const placeVenueBuilding = (building: VenueBuilding) => {
+    changeToolGroup(null);
+    setSelections([]);
+    setSelectedGuideId(null);
+    commit((draft) => { Object.assign(draft, applyVenueBuilding(draft, building)); });
   };
 
   const activateGuide = (axis: MapGuide["axis"]) => {
@@ -1684,6 +1694,11 @@ export default function MapLayoutEditor({ layout, title, headerTabs, planMenu, n
               </select>
             </label>
             <button type="button" aria-pressed={!!shapeTool} onClick={() => { closeMenus(); setToolGroup(null); startShapeDrawing(); }}>描繪多邊形</button>
+            {venueBuilding && <>
+              <div className={styles.menuDivider} />
+              <button type="button" onClick={() => { closeMenus(); placeVenueBuilding(venueBuilding); }}>套用場館建築</button>
+              <small className={styles.menuNote}>依場館外框的大小放入，取代外框、柱子和牆體。</small>
+            </>}
           </div>
         </details>
 
