@@ -7,6 +7,8 @@
 .areaRegions polygon { opacity:.78; }
 .areaName { fill:#263a37; stroke:#fff; stroke-width:3px; paint-order:stroke; font-size:15px; font-weight:800; dominant-baseline:middle; }
 .landmark { fill:#f0eee7; stroke:#89918b; stroke-width:2; }
+.walkway { fill:#e6f1ea; stroke:#5f8672; stroke-dasharray:8 5; }
+.blocked { fill:#b9bdb8; stroke:#3b423d; stroke-width:4; }
 .slot { outline:none; }
 .slotSurface { vector-effect:non-scaling-stroke; stroke-width:1; }
 .slot text { pointer-events:none; fill:#48534c; font-family:var(--font-mono),monospace; font-size:7px; font-weight:700; text-anchor:middle; }

@@ -99,6 +99,8 @@
 .overlapping rect.slot { fill:#f6d9d3cc; stroke:#c0563f; stroke-width:2; stroke-dasharray:4 3; }
 .overlapping text { fill:#9b352a; }
 .landmark { fill:#e7e1d3cc; stroke:#7c725e; stroke-width:2; }
+.walkway { fill:#dcebe399; stroke:#5f8672; stroke-dasharray:8 5; }
+.blocked { fill:#9fa5a0cc; stroke:#3b423d; stroke-width:4; }
 .landmark+text { font-size:12px; }
 .pillar { fill:#202a35; stroke:#fff; stroke-width:1; }
 /* The badge itself comes from `map-marker-icons.tsx`, the same one the reader

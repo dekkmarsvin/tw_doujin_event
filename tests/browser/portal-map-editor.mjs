@@ -83,6 +83,19 @@ try {
   await page.getByRole("button", { name: "編輯整個排段" }).click();
   await booth("C01").click();
   assert.equal(await page.getByLabel("攤位代碼", { exact: true }).inputValue(), "C01");
+
+  // A wall is drawn like any area but asks for no name until it is something else.
+  await page.getByText("設施與外框 ▾", { exact: true }).click();
+  await page.getByRole("button", { name: "新增牆體／不開放" }).click();
+  const c1 = await at("C01");
+  await page.mouse.move(c1.x - 120, c1.y + 120);
+  await page.mouse.down();
+  await page.mouse.move(c1.x + 60, c1.y + 132, { steps: 5 });
+  await page.mouse.up();
+  assert.equal(await page.getByLabel("顯示名稱（選填）", { exact: true }).inputValue(), "");
+  await journey.capture(page, "map-editor-wall");
+  await page.locator(`label:has(> span:text-is("區域類型")) select`).selectOption("walkway");
+  assert.equal(await page.getByLabel("顯示名稱", { exact: true }).inputValue(), "可通行區域");
   await journey.finish();
 } catch (error) {
   await journey.abort(error);

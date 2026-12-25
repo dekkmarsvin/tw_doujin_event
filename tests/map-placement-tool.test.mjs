@@ -3,7 +3,7 @@ import test, { after } from "node:test";
 import { createServer } from "vite";
 
 const vite = await createServer({ configFile: false, server: { middlewareMode: true }, appType: "custom", environments: { ssr: {} }, logLevel: "silent" });
-const { resolveFacilityPlacement: place } = await vite.environments.ssr.runner.import("/app/map-placement-tool.ts");
+const { areaLabelForKind, resolveFacilityPlacement: place } = await vite.environments.ssr.runner.import("/app/map-placement-tool.ts");
 after(() => vite.close());
 
 test("a pillar click keeps the original centre and stays inside the map", () => {
@@ -13,11 +13,17 @@ test("a pillar click keeps the original centre and stays inside the map", () => 
 
 test("areas are drawn by dragging; a click places no default-sized block", () => {
   const bounds = { width: 1000, height: 500 }, point = { x: 400, y: 250 };
-  for (const tool of ["enterprise", "stage", "other", "space-mark", "note"]) {
+  for (const tool of ["enterprise", "stage", "other", "blocked", "walkway", "space-mark", "note"]) {
     assert.equal(place(tool, point, point, { x: 0, y: 0 }, bounds), null, tool);
     assert.equal(place(tool, point, { x: 401, y: 251 }, { x: 1, y: 1 }, bounds), null, `${tool} jitter`);
     assert.deepEqual(place(tool, point, { x: 500, y: 300 }, { x: 100, y: 50 }, bounds), { x: 400, y: 250, width: 100, height: 50 }, `${tool} drag`);
   }
+});
+
+test("changing an area's type replaces only a name nobody typed", () => {
+  assert.equal(areaLabelForKind("其他區域", "other", "blocked"), "", "a wall starts without a name");
+  assert.equal(areaLabelForKind("", "blocked", "walkway"), "可通行區域", "and gets one when it stops being a wall");
+  assert.equal(areaLabelForKind("樓梯間", "other", "blocked"), "樓梯間");
 });
 
 test("drag threshold is independent of map zoom and reverse drags retain their bounds", () => {

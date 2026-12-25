@@ -110,6 +110,16 @@ test("entrances and exits differ in shape, keep their screen size and name thems
   assert.equal(plain.nodes.filter((node) => node.tagName === "rect" && /located/i.test(plain.attr(node, "class") ?? "")).length, 0, "nothing is outlined until a facility is located");
 });
 
+test("walls are drawn over other areas and under booths, and walkable ground under everything", () => {
+  const area = (id, kind, label) => ({ id, kind, label, rect: { x: 50, y: 30, width: 40, height: 30 } });
+  const result = output({ layout: { ...layout, landmarks: [area("wall", "blocked", ""), area("store", "blocked", "儲藏間"), area("hq", "other", "大會總部"), area("aisle", "walkway", "北側走道")] } });
+  const areas = result.nodes.find((node) => result.attr(node, "aria-label") === "非一般攤位區").childNodes.filter((node) => node.tagName === "g");
+  assert.deepEqual(areas.map((node) => [result.attr(node, "role"), result.attr(node, "aria-label")]), [
+    ["img", "北側走道，可通行區域"], ["img", "大會總部"], [undefined, undefined], ["img", "儲藏間，牆體／不開放"],
+  ]);
+  assert.ok(result.nodes.indexOf(areas.at(-1)) < result.nodes.indexOf(result.slot));
+});
+
 test("service points draw a badge named by type, and a two-way doorway is a diamond", () => {
   const result = output({
     layout: {

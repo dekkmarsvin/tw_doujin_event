@@ -36,10 +36,10 @@ test("rejects self intersections, repeated vertices, backtracking, zero area and
   for (const points of [[], concave.slice(0, 2), [{ x: 0, y: 0 }, { x: 20, y: 20 }, { x: 0, y: 20 }, { x: 20, y: 0 }], [...concave, concave[0]], [{ x: 0, y: 0 }, { x: 20, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 20 }], [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 20, y: 0 }], [{ x: NaN, y: 0 }, { x: 0, y: 10 }, { x: 10, y: 10 }]]) assert.equal(isSimplePolygon(points), false);
 });
 
-test("all four shapes save, scale and batch-move while rectangles retain their prior schema", () => {
+test("every area shape saves, scales and batch-moves while rectangles retain their prior schema", () => {
   const layout = createBlankEventMapLayout("SAMPLE", 200, 200);
   layout.floor = { ...polygonBounds(concave), points: structuredClone(concave) };
-  layout.landmarks = ["enterprise", "stage", "other"].map(kind => ({ id: kind, kind, label: kind, rect: structuredClone(layout.floor) }));
+  layout.landmarks = ["enterprise", "stage", "other", "blocked", "walkway"].map(kind => ({ id: kind, kind, label: kind, rect: structuredClone(layout.floor) }));
   assert.equal(parseMapContributionDraftContent({ schema: "map-contribution-draft/1", layout }).layout.floor.points.length, 6);
   const scaled = scaleEventMapLayout(layout, { width: 220, height: 115 });
   assert.equal(validateEventMapLayout(scaled).ok, true);

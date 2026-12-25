@@ -19,15 +19,23 @@ export type MapFacilityEntry = {
   point: MapPoint;
 };
 
+/** Areas drawn in a way of their own, so the legend explains the drawing. */
+const DRAWN_AREA_KINDS = ["blocked", "walkway"] as const;
+type DrawnAreaKind = (typeof DRAWN_AREA_KINDS)[number];
+
+export function isDrawnAreaKind(kind: string): kind is DrawnAreaKind {
+  return (DRAWN_AREA_KINDS as readonly string[]).includes(kind);
+}
+
 /** An `area` entry's label is a name the organizer gave several areas; every
  * other label is the site's own name for the kind. */
-export type MapLegendEntry = { kind: MapAccessKind | MapServicePointKind | "pillar" | "area"; label: string };
+export type MapLegendEntry = { kind: MapAccessKind | MapServicePointKind | DrawnAreaKind | "pillar" | "area"; label: string };
 
 export const MAP_FACILITY_TYPE_LABELS: Record<MapFacilityEntry["kind"], string> = {
   entrance: "入口", exit: "出口", both: "出入兩用",
   toilet: "廁所", "accessible-toilet": "無障礙廁所", information: "服務台", cloakroom: "寄物處", "first-aid": "醫護站", stairs: "樓梯", elevator: "電梯",
   "ticket-office": "售票處", "changing-room": "更衣室",
-  enterprise: "企業攤", stage: "舞台", other: "區域",
+  enterprise: "企業攤", stage: "舞台", other: "區域", blocked: "牆體／不開放", walkway: "可通行區域",
 };
 
 const TYPE_MESSAGES = defineMessages({
@@ -36,13 +44,13 @@ const TYPE_MESSAGES = defineMessages({
     entrance: "Entrance", exit: "Exit", both: "Entrance & exit",
     toilet: "Restroom", "accessible-toilet": "Accessible restroom", information: "Information", cloakroom: "Cloakroom", "first-aid": "First aid", stairs: "Stairs", elevator: "Elevator",
     "ticket-office": "Ticket office", "changing-room": "Changing room",
-    enterprise: "Corporate booths", stage: "Stage", other: "Area", pillar: "Pillar", separator: ", ",
+    enterprise: "Corporate booths", stage: "Stage", other: "Area", blocked: "Wall / closed area", walkway: "Walkway", pillar: "Pillar", separator: ", ",
   },
   ja: {
     entrance: "入口", exit: "出口", both: "出入口",
     toilet: "トイレ", "accessible-toilet": "多目的トイレ", information: "案内所", cloakroom: "クローク", "first-aid": "救護室", stairs: "階段", elevator: "エレベーター",
     "ticket-office": "チケット売り場", "changing-room": "更衣室",
-    enterprise: "企業ブース", stage: "ステージ", other: "エリア", pillar: "柱", separator: "、",
+    enterprise: "企業ブース", stage: "ステージ", other: "エリア", blocked: "壁・立入不可", walkway: "通路", pillar: "柱", separator: "、",
   },
 });
 
@@ -75,7 +83,8 @@ export function mapLegendLabel(item: MapLegendEntry, locale: Locale = "zh-Hant")
  * type. A non-booth area is its own entry only when its name is its own: a name
  * several areas share, such as a hall's many 企業攤, says what the grey blocks
  * are rather than where to go, so it is explained once in the legend instead of
- * listed once per block. The legend covers only what this map draws.
+ * listed once per block. Walls and walkable ground have their own drawing, so
+ * the legend explains them by type. The legend covers only what this map draws.
  */
 export function mapFacilityDirectory(layout: Pick<EventMapLayout, "accessPoints" | "landmarks" | "pillars" | "servicePoints">): { entries: MapFacilityEntry[]; legend: MapLegendEntry[] } {
   const entries: MapFacilityEntry[] = [];
@@ -115,6 +124,10 @@ export function mapFacilityDirectory(layout: Pick<EventMapLayout, "accessPoints"
     if (services.some((point) => point.kind === kind)) legend.push({ kind, label: MAP_FACILITY_TYPE_LABELS[kind] });
   }
   if (layout.pillars.length) legend.push({ kind: "pillar", label: mapFacilityTypeLabel("pillar") });
-  for (const [label, count] of labelCounts) if (count > 1) legend.push({ kind: "area", label });
+  const areaKinds = layout.landmarks.map(resolveMapLandmarkKind);
+  for (const kind of DRAWN_AREA_KINDS) if (areaKinds.includes(kind)) legend.push({ kind, label: mapFacilityTypeLabel(kind) });
+  for (const [label, count] of labelCounts) {
+    if (count > 1 && layout.landmarks.some((landmark, index) => landmark.label.trim() === label && !isDrawnAreaKind(areaKinds[index]))) legend.push({ kind: "area", label });
+  }
   return { entries, legend };
 }
