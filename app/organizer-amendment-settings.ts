@@ -7,6 +7,7 @@
  * day, venues, areas, templates — stays out until a later decision.
  */
 import { parseEventImage, sameEventImage, type EventImage } from "./event-image";
+import { parseEventSchedule, type EventScheduleItem } from "./event-schedule";
 import { parseOrganizerEventDraft, serializeOrganizerEventDraft, validateOrganizerEventDraft, type OrganizerEventDraft } from "./organizer-event";
 
 export type OrganizerAmendmentSettings = {
@@ -15,6 +16,8 @@ export type OrganizerAmendmentSettings = {
   aliases?: string[];
   /** Only days whose date changes, in the baseline's day order. */
   days?: Array<{ id: string; date: string }>;
+  /** Declared as a whole list; an empty list removes every row. */
+  schedule?: EventScheduleItem[];
   /** A new picture, or null to remove the published one (#396). */
   image?: EventImage | null;
 };
@@ -23,6 +26,7 @@ export type OrganizerAmendmentSettingsImpact =
   | { field: "name"; before: string; after: string }
   | { field: "aliases"; before: string[]; after: string[] }
   | { field: "day"; dayId: string; label: string; before: string; after: string }
+  | { field: "schedule"; before: EventScheduleItem[]; after: EventScheduleItem[] }
   | { field: "image"; before: EventImage | null; after: EventImage | null };
 
 /** `status` is the HTTP answer: a declaration the rules refuse is 422, one too large to store is 413. */
@@ -30,7 +34,7 @@ export class AmendmentSettingsError extends Error {
   constructor(message: string, readonly status: 413 | 422 = 422) { super(message); }
 }
 
-const SETTING_KEYS = ["name", "aliases", "days", "image"];
+const SETTING_KEYS = ["name", "aliases", "days", "schedule", "image"];
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 const text = (value: string) => value.normalize("NFKC").trim();
 
@@ -48,6 +52,7 @@ export function applyAmendmentSettings(baseline: OrganizerEventDraft, settings: 
     ...(settings.aliases !== undefined ? { aliases: settings.aliases } : {}),
     ...(image ? { image } : {}),
     days: baseline.event.days.map((day) => dates.has(day.id) ? { ...day, date: dates.get(day.id)! } : day),
+    ...(settings.schedule !== undefined ? { schedule: settings.schedule } : {}),
   } });
   if (!draft) throw new AmendmentSettingsError("活動設定宣告無效。");
   return draft;
@@ -58,7 +63,7 @@ export function applyAmendmentSettings(baseline: OrganizerEventDraft, settings: 
 export function normalizeAmendmentSettings(baseline: OrganizerEventDraft, input: unknown): OrganizerAmendmentSettings | null {
   if (input === undefined || input === null) return null;
   if (!record(input) || Object.keys(input).some((key) => !SETTING_KEYS.includes(key))) {
-    throw new AmendmentSettingsError("只能更正活動名稱、活動別稱、活動日的日期與活動圖片。");
+    throw new AmendmentSettingsError("只能更正活動名稱、活動別稱、活動日的日期、活動時間與活動圖片。");
   }
   let name: string | undefined;
   if (input.name !== undefined) {
@@ -92,6 +97,12 @@ export function normalizeAmendmentSettings(baseline: OrganizerEventDraft, input:
       .map((day) => ({ id: day.id, date: declared.get(day.id)! }));
     if (changed.length > 0) days = changed;
   }
+  let schedule: EventScheduleItem[] | undefined;
+  if (input.schedule !== undefined) {
+    const next = parseEventSchedule(input.schedule);
+    if (!next) throw new AmendmentSettingsError("活動時間資料無效，請重新填寫。");
+    if (JSON.stringify(next) !== JSON.stringify(baseline.event.schedule ?? [])) schedule = next;
+  }
   let image: EventImage | null | undefined;
   if (input.image !== undefined) {
     const next = input.image === null ? null : parseEventImage(input.image);
@@ -102,6 +113,7 @@ export function normalizeAmendmentSettings(baseline: OrganizerEventDraft, input:
     ...(name !== undefined ? { name } : {}),
     ...(aliases !== undefined ? { aliases } : {}),
     ...(days !== undefined ? { days } : {}),
+    ...(schedule !== undefined ? { schedule } : {}),
     ...(image !== undefined ? { image } : {}),
   };
   if (Object.keys(settings).length === 0) return null;
@@ -125,6 +137,7 @@ export function amendmentSettingsImpact(baseline: OrganizerEventDraft, settings:
     const before = baseline.event.days.find((item) => item.id === day.id)!;
     impact.push({ field: "day", dayId: day.id, label: before.label, before: before.date, after: day.date });
   }
+  if (settings.schedule !== undefined) impact.push({ field: "schedule", before: baseline.event.schedule ?? [], after: settings.schedule });
   if (settings.image !== undefined) impact.push({ field: "image", before: baseline.event.image ?? null, after: settings.image });
   return impact;
 }

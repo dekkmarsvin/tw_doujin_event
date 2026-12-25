@@ -98,6 +98,7 @@ function snapshotEvent(snapshot: Snapshot, draft: NonNullable<ReturnType<typeof 
     dataUpdatedAt: snapshot.contentUpdatedAt, eventEndsAt,
     mapTemplate: templates[0], areaMode: areas.length === 1 ? "single" : "switchable",
     days: draft.event.days.map((day) => ({ id: day.id, label: day.label, dateLabel: day.date })),
+    ...(draft.event.schedule?.length ? { schedule: draft.event.schedule } : {}),
     areas,
     organizerAssignments: draft.references!.organizerAssignments, categoryCatalog: draft.references!.categoryCatalog,
     venueAssignments: draft.venue.assignments.map(({ venueId, venueSpaceId, areaIds }) => ({ venueId, venueSpaceId, areaIds: areaIds.map((id) => publish(venueSpaceId, id)) })),
@@ -117,6 +118,10 @@ function amendedBaselineEvent(event: OrganizerAmendmentBaseline["event"], settin
   const next: Record<string, unknown> = { ...event, name: settings.name ?? event.name, days,
     ...(settings.days ? eventDateFields(days.map((day) => day.dateLabel).sort()) : {}) };
   delete next.aliases;
+  if (settings.schedule) {
+    if (settings.schedule.length > 0) next.schedule = settings.schedule;
+    else delete next.schedule;
+  }
   if (settings.image === null) delete next.image;
   else if (settings.image) next.image = publishedEventImage(settings.image);
   return aliases.length > 0 ? { ...next, aliases } : next;

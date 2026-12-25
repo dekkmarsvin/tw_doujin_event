@@ -109,6 +109,14 @@ test("aliases publish only when the organizer set them", async () => {
   assert.deepEqual({ ...artifacts.event, aliases: undefined }, { ...plain.event, aliases: undefined });
 });
 
+test("event times publish only when the organizer set them", async () => {
+  const original = await sample();
+  assert.equal(Object.hasOwn((await builder.buildApprovedPublicationArtifacts(source(original))).event, "schedule"), false);
+  const snapshot = structuredClone(original);
+  snapshot.draft.event.schedule = [{ label: "一般入場", start: "10:30", end: "16:00" }, { label: "活動結束", start: "16:00" }];
+  assert.deepEqual((await builder.buildApprovedPublicationArtifacts(source(snapshot))).event.schedule, snapshot.draft.event.schedule);
+});
+
 test("imported area labels and drawn regions survive approval and publication", async () => {
   const snapshot = await sample();
   snapshot.draft.venue.assignments[0].areaLabels = { A: "版攤活動", B: "巴哈市集" };

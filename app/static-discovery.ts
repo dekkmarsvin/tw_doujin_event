@@ -2,6 +2,7 @@ import type { EventDefinition } from "./event-catalog";
 import type { CircleCatalogPayload } from "./circle-records";
 import { placementStatusLabel } from "./circle-records";
 import { dayDateLabel, eventCalendar, eventDayCalendarDate, eventDayDate, taipeiDate } from "./event-calendar";
+import { eventScheduleTime } from "./event-schedule";
 import { DEFAULT_LOCALE, type Locale } from "./i18n/locale";
 import { circleBooths, circlePath, eventPath, OG_LOCALE, pageMetadata, PUBLIC_ORIGIN, readerLink, SHARE_IMAGE, SITE_TITLE } from "./seo";
 import { CIRCLE_PAGE_ACTIONS_ID, CIRCLE_PAGE_NOTICE_ID, CIRCLE_PAGE_PLAN_DAY_ATTRIBUTE, CIRCLE_PAGE_ROOT_ID, circlePageData, circlePageDataHtml } from "./circle-page-data";
@@ -75,6 +76,11 @@ function eventFacts(event: EventDefinition) {
 <p>${keyedLink(event.officialData.eventUrl, "eventSite")}</p>`;
 }
 
+/** 活動時間 as the organizer named it; nothing when they left it out. */
+function eventSchedule({ schedule }: EventDefinition) {
+  return schedule?.length ? `<dl class="event-schedule">${schedule.map((item) => `<div><dt>${escapeHtml(item.label)}</dt><dd>${eventScheduleTime(item)}</dd></div>`).join("")}</dl>` : "";
+}
+
 /** The site's own name for search results (#365). Only the homepage carries
  * it, once, in the head the build writes; the Reader never adds another. */
 export function websiteSchemaHtml() {
@@ -128,7 +134,7 @@ export function discoveryPages(event: EventDefinition, catalog: CircleCatalogPay
   const aliases = event.aliases?.length ? `<p>${text("span", "aliases")}${escapeHtml(event.aliases.join("、"))}</p>` : "";
   const directory = (entries: readonly string[]) => `<ul class="circle-directory">${entries.map((entry) => `<li>${entry}</li>`).join("")}</ul>`;
   const entry = (circle: (typeof circles)[number], status: "active" | "cancelled" | "moved" = "active") => `<a href="${escapeHtml(circlePath(event.id, circle.id))}">${listed(circle)}${statusHtml(status, true)}</a>`;
-  pages.set(eventPath(event.id), documentHtml(pageMetadata(event), `<h1>${escapeHtml(event.name)}</h1>${aliases}${eventFacts(event)}
+  pages.set(eventPath(event.id), documentHtml(pageMetadata(event), `<h1>${escapeHtml(event.name)}</h1>${aliases}${eventFacts(event)}${eventSchedule(event)}
 <p class="entries">${keyedLink(readerLink(event), "openMap", "primary")}${keyedLink(readerLink(event) + "&view=browse", "browse", "secondary")}</p>
 <section>${text("h2", "circlesHeading")}${text("p", "circleCount", { count: circles.length })}${event.days.length > 1 ? dayDirectory() : directory(circles.map((circle) => entry(circle)))}</section>`,
   { loginHref: publicLoginHref({ eventId: event.id }), schema, assets: pageAssets, titles: titlesFor((locale) => pageMetadata(event, undefined, [], locale)) }));

@@ -247,18 +247,21 @@ test("a settings correction renames the published event and the next correction 
   const store = seeded();
   await publishApprovedSnapshot(store, published(fixture), tick);
   const load = createR2AmendmentBaselineLoader(store);
-  const settings = { name: "測試活動 改名", aliases: ["TA"], days: [{ id: "1", date: "2026-11-14" }] };
+  const settings = { name: "測試活動 改名", aliases: ["TA"], days: [{ id: "1", date: "2026-11-14" }],
+    schedule: [{ label: "社團入場", start: "09:30", end: "10:30" }] };
   const first = amendmentSnapshot(await load({ ...fixture.source }), [], "amendment-settings", settings);
   await publishApprovedSnapshot(store, first, tick);
   const entry = () => store.read("index.json").events[0];
   assert.equal(entry().definition.name, "測試活動 改名");
   assert.deepEqual(entry().definition.aliases, ["TA"]);
+  assert.deepEqual(entry().definition.schedule, settings.schedule);
   assert.deepEqual(circlesOf(store).placements.map((row) => row.boothCode), ["S01", "S02"], "a settings-only correction leaves the roster alone");
   const next = await load(publishedSource(first, "amendment-settings-job"));
   assert.equal(next.draft.event.name, "測試活動 改名");
   assert.equal(next.draft.event.days[0].date, "2026-11-14");
   await publishApprovedSnapshot(store, amendmentSnapshot(next, [{ kind: "withdrawn", sources: ["1:S02"] }], "amendment-after-settings"), tick);
   assert.equal(entry().definition.name, "測試活動 改名", "a later correction without settings keeps the corrected event");
+  assert.deepEqual(entry().definition.schedule, settings.schedule);
   assert.equal(entry().definition.eventEndsAt, "2026-11-14T23:59:59+08:00");
 });
 

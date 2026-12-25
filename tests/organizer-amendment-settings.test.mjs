@@ -64,6 +64,16 @@ test("applying a declaration yields the draft a first save would have produced",
     { dateRangeLabel: "2026-11-07–2026-11-15", eventEndsAt: "2026-11-15T23:59:59+08:00" });
 });
 
+test("event times can be added, removed, and are held to the draft's rules", () => {
+  const schedule = [{ label: "社團入場", start: "09:30", end: "10:30" }];
+  assert.deepEqual(normalizeAmendmentSettings(baseline, { schedule: [...schedule, { label: "", start: "" }] }), { schedule });
+  assert.equal(normalizeAmendmentSettings(baseline, { schedule: [] }), null);
+  const timed = applyAmendmentSettings(baseline, { schedule });
+  assert.deepEqual(normalizeAmendmentSettings(timed, { schedule: [] }), { schedule: [] });
+  assert.equal(Object.hasOwn(applyAmendmentSettings(timed, { schedule: [] }).event, "schedule"), false);
+  assert.throws(() => normalizeAmendmentSettings(baseline, { schedule: [{ label: "社團入場", start: "10:30", end: "09:30" }] }), /晚於/);
+});
+
 test("impact names each field with its before and after values", () => {
   const settings = normalizeAmendmentSettings(baseline, { name: "新名稱", aliases: ["TA", "測試"], days: [{ id: "2", date: "2026-11-15" }] });
   assert.deepEqual(amendmentSettingsImpact(baseline, settings), [

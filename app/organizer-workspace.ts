@@ -31,7 +31,7 @@ const IDENTITY_SOURCE_CODES = new Set([
   "invalid_event_id",
   "invalid_source_url",
 ]);
-const DAY_CODES = new Set(["missing_days", "invalid_day", "duplicate_day"]);
+const DAY_CODES = new Set(["missing_days", "invalid_day", "duplicate_day", "too_many_schedule_items", "invalid_schedule_item"]);
 
 export function isOrganizerGuidedTask(value: unknown): value is OrganizerGuidedTask {
   return typeof value === "string" && (ORGANIZER_GUIDED_TASKS as readonly string[]).includes(value);

@@ -18,6 +18,11 @@
 .discovery a:focus-visible { outline:3px solid #d99b44; outline-offset:4px; }
 /* #626b73 on the page background is 5.06:1, clear of the 4.5:1 body-text minimum. */
 .discovery .eyebrow { font-variant-numeric:tabular-nums; color:#626b73; }
+/* The day's times, one row each: names line up on the left, times beside them. */
+.event-schedule { display:grid; grid-template-columns:fit-content(60%) 1fr; gap:4px 20px; margin:20px 0; }
+.event-schedule div { display:contents; }
+.event-schedule dt { font-weight:700; overflow-wrap:anywhere; }
+.event-schedule dd { margin:0; font-variant-numeric:tabular-nums; }
 /* An event's two entries are the circle page's button family: ink for the
    map the page leads with, soft white with a structural line for its peer. */
 .discovery .entries { display:flex; flex-wrap:wrap; gap:8px; }

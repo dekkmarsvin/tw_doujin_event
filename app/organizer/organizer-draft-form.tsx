@@ -12,6 +12,7 @@ import { validateOrganizerVenueCatalogAssignments, type OrganizerVenueCatalog, t
 import { VenueCatalogCreator } from "./organizer-import-panel";
 import { OrganizerReferencePanel } from "./organizer-reference-panel";
 import { EventImageField } from "./organizer-event-image";
+import { EventScheduleField } from "./organizer-event-schedule";
 import { mapTemplatePreview, message } from "./organizer-shared";
 import { OrganizerVenueAddressPanel, OrganizerVenueReferencePanel } from "./organizer-venue-reference-panel";
 import { VenueLayerGuide } from "./organizer-venue-layers";
@@ -179,6 +180,8 @@ export function DraftForm({
           </div>)}
           {draft.event.days.length === 0 && <div className={styles.inlineEmpty}><p>尚未設定活動日期。</p><button type="button" disabled={!editable} onClick={() => update((next) => { next.event.days.push(nextOrganizerEventDay(next.event.days, new Date())); return next; })}>建立第一個活動日</button></div>}
         </div>
+        <EventScheduleField items={draft.event.schedule ?? []} editable={editable}
+          onChange={(schedule) => update((next) => { next.event.schedule = schedule; return next; })} />
         <OrganizerReferencePanel candidateId={detail.event.id} expectedVersion={expectedVersion}
           catalog={referenceCatalog} onCatalogChange={setReferenceCatalog} selection={draft.references} editable={editable}
           eventSourceUrl={draft.officialSource.url ?? ""}

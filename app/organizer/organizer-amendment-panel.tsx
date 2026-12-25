@@ -8,7 +8,9 @@ import {
   type OrganizerAmendmentImpact, type OrganizerAmendmentSettingsImpact, type OrganizerEventDetail,
 } from "../organizer-client";
 import type { EventImage } from "../event-image";
+import { eventScheduleTime, type EventScheduleItem } from "../event-schedule";
 import { EventImageField, EventImagePreview } from "./organizer-event-image";
+import { EventScheduleField } from "./organizer-event-schedule";
 import { organizerPublishedAreaIds } from "../organizer-event";
 import { organizerVenueSpaceLabel } from "./organizer-shared";
 import styles from "./organizer.module.css";
@@ -21,7 +23,7 @@ const sourcesOf = (change: OrganizerAmendmentChange) => change.kind === "added" 
 /** The event as this correction would publish it: the published values with
  * the saved declaration applied. The form edits these and the save sends them
  * whole; the server keeps only what differs from the published event. */
-type SettingsForm = { name: string; aliases: string[]; days: Record<string, string>;
+type SettingsForm = { name: string; aliases: string[]; days: Record<string, string>; schedule: EventScheduleItem[];
   /** Unlike the others, undefined is its own answer: keep the published picture. */
   image?: EventImage | null };
 function settingsForm(detail: OrganizerAmendmentDetail): SettingsForm {
@@ -31,6 +33,7 @@ function settingsForm(detail: OrganizerAmendmentDetail): SettingsForm {
     name: detail.settings?.name ?? event.name,
     aliases: detail.settings?.aliases ?? event.aliases ?? [],
     days: Object.fromEntries(event.days.map((day) => [String(day.id), dates.get(String(day.id)) ?? day.dateLabel])),
+    schedule: detail.settings?.schedule ?? event.schedule ?? [],
     ...(detail.settings?.image !== undefined ? { image: detail.settings.image } : {}),
   };
 }
@@ -91,6 +94,7 @@ export function OrganizerAmendmentPanel({ detail, onChanged, onDirtyChange, onSa
       const result = await saveOrganizerAmendment(detail.event.id, loaded.version, changes, settings ? {
         name: settings.name, aliases: settings.aliases,
         days: Object.entries(settings.days).map(([id, date]) => ({ id, date })),
+        schedule: settings.schedule,
         ...(settings.image !== undefined ? { image: settings.image } : {}),
       } : undefined);
       const next = { ...loaded, version: result.version, changes, impact: result.impact,
@@ -248,6 +252,7 @@ function SettingsFields({ candidateId, baseline, value, disabled, onChange }: {
     </div>
     {baseline.event.days.map((day) => <label key={day.id}>{day.label}日期<input type="date" value={value.days[String(day.id)] ?? ""}
       onChange={(event) => set((next) => { next.days[String(day.id)] = event.target.value; })} /></label>)}
+    <EventScheduleField items={value.schedule} editable={!disabled} onChange={(schedule) => set((next) => { next.schedule = schedule; })} />
     <EventImageField candidateId={candidateId} image={value.image} published={baseline.event.image} editable={!disabled}
       onChange={(image) => set((next) => { if (image === undefined) delete next.image; else next.image = image; })} />
   </fieldset>;
@@ -255,9 +260,10 @@ function SettingsFields({ candidateId, baseline, value, disabled, onChange }: {
 
 function SettingsImpact({ candidateId, impact }: { candidateId: string; impact: OrganizerAmendmentSettingsImpact[] }) {
   const label = (item: OrganizerAmendmentSettingsImpact) => item.field === "name" ? "活動名稱" : item.field === "aliases" ? "活動別稱"
-    : item.field === "image" ? "活動圖片" : `${item.label}日期`;
+    : item.field === "schedule" ? "活動時間" : item.field === "image" ? "活動圖片" : `${item.label}日期`;
   const value = (item: OrganizerAmendmentSettingsImpact, side: "before" | "after") => {
-    const content = item[side];
+    const raw = item[side];
+    const content = Array.isArray(raw) ? raw.map((entry) => typeof entry === "string" ? entry : `${entry.label} ${eventScheduleTime(entry)}`) : raw;
     return content !== null && typeof content === "object" && !Array.isArray(content)
       ? <EventImagePreview key={content.url} candidateId={side === "after" ? candidateId : undefined} image={content}
         alt={side === "before" ? "原本的活動圖片" : "修正後的活動圖片"} />

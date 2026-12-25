@@ -4,6 +4,7 @@ import sampleTwoDefinition from "../fixtures/events/sample-two/event.json";
 import sampleTwoReferences from "../fixtures/events/sample-two/reference-records.json";
 import { circleCategoryLabels, parseCircleCategoryCatalog, type CircleCategoryCatalog } from "./circle-categories";
 import { eventAliasProblems } from "./event-aliases";
+import { EVENT_SCHEDULE_MAX_COUNT, eventScheduleItemProblem, parseEventSchedule, type EventScheduleItem } from "./event-schedule";
 import { VENUE_OVERVIEW_SCHEMA, parseVenueOverviewRecord, venueOverviewSpaceIds, type VenueOverviewRecord } from "./venue-overview.mjs";
 
 declare const __PUBLISHED_EVENTS__: readonly { definition: unknown; references: unknown }[];
@@ -42,6 +43,8 @@ export type EventDefinition<TDay extends string | number = string | number, TAre
   mapTemplate: string;
   areaMode: "single" | "switchable";
   days: readonly EventDayDefinition<TDay>[];
+  /** 活動時間, the same on every day. Absent rather than empty. */
+  schedule?: readonly EventScheduleItem[];
   areas: readonly EventAreaDefinition<TArea>[];
   organizerAssignments: readonly OrganizerAssignment[];
   categoryCatalog: CategoryCatalogReference;
@@ -114,7 +117,7 @@ export function parseEventDefinition(value: unknown, references: unknown): Event
   if (!isRecord(value) || value.schema !== EVENT_DEFINITION_SCHEMA) throw new Error("Unsupported event definition schema.");
   requireOnlyKeys(value, [
     "schema", "id", "name", "aliases", "dateRangeLabel", "dataUpdatedAt", "eventEndsAt", "mapTemplate", "areaMode",
-    "days", "areas", "organizerAssignments", "categoryCatalog", "venueAssignments", "officialData", "image",
+    "days", "schedule", "areas", "organizerAssignments", "categoryCatalog", "venueAssignments", "officialData", "image",
   ], "Event definition");
   for (const key of ["id", "name", "dateRangeLabel", "dataUpdatedAt", "eventEndsAt", "mapTemplate"] as const) {
     if (!nonempty(value[key])) throw new Error(`Event definition ${key} must be a non-empty string.`);
@@ -126,6 +129,10 @@ export function parseEventDefinition(value: unknown, references: unknown): Event
     throw new Error("Event definition aliases are invalid.");
   }
   const aliases = value.aliases as readonly string[] | undefined;
+  const schedule = value.schedule === undefined ? undefined : parseEventSchedule(value.schedule);
+  if (schedule !== undefined && (!schedule?.length || schedule.length > EVENT_SCHEDULE_MAX_COUNT || schedule.some(eventScheduleItemProblem))) {
+    throw new Error("Event definition schedule is invalid.");
+  }
   if (value.image !== undefined) {
     const image = value.image;
     if (!isRecord(image)) throw new Error("Event definition image is invalid.");
@@ -286,6 +293,7 @@ export function parseEventDefinition(value: unknown, references: unknown): Event
     mapTemplate: value.mapTemplate as string,
     areaMode: value.areaMode,
     days,
+    ...(schedule ? { schedule } : {}),
     areas,
     organizerAssignments,
     categoryCatalog: categoryCatalog as unknown as CategoryCatalogReference,
