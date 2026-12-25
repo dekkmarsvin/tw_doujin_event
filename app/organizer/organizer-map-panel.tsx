@@ -5,6 +5,7 @@ import { EMPTY_MAP_AUTHORING, type MapAuthoringState } from "../map-authoring-st
 import { MAP_IMAGE_MAX_BYTES } from "../map-contribution-files";
 import MapLayoutEditor, { type MapEditorFocusTarget } from "../map-layout-editor";
 import { MapEditorSurface } from "../map-editor-surface";
+import { createVenueBuildingLayout, venueBuildingFor } from "../venue-buildings";
 import { resolveCandidateAuthoringScope } from "../event-authoring-scope";
 import { hasMapTemplateRecognizer, recognizeMapTemplate } from "../map-template-registry";
 import { createOrganizerMap, listOrganizerMaps, readOrganizerMap, readOrganizerMapBackground, saveOrganizerMap, uploadOrganizerMapBackground, type OrganizerEventDetail, type OrganizerMapDetail, type OrganizerMapSummary, type OrganizerMapLocation } from "../organizer-client";
@@ -258,20 +259,22 @@ export function OrganizerMapPanel({ detail, onChanged, onSection, onNextSection,
     });
   };
 
+  const startWith = (next: EventMapLayout) => {
+    const destination = savedTargetForScope();
+    setSelected(destination);
+    setPendingBackground(null);
+    setEdited(Boolean(destination));
+    setBackground("");
+    setSaveResult(null);
+    clearPlanNotice();
+    setLayout(next);
+    setAuthoring(EMPTY_MAP_AUTHORING);
+  };
+
   const startBlank = () => {
     if (!assignment) return;
     if (planMenuRef.current) planMenuRef.current.open = false;
-    const blank = () => {
-      const destination = savedTargetForScope();
-      setSelected(destination);
-      setPendingBackground(null);
-      setEdited(Boolean(destination));
-      setBackground("");
-      setSaveResult(null);
-      clearPlanNotice();
-      setLayout(createBlankEventMapLayout(assignment.mapTemplate, 1600, 1000));
-      setAuthoring(EMPTY_MAP_AUTHORING);
-    };
+    const blank = () => startWith(createBlankEventMapLayout(assignment.mapTemplate, 1600, 1000));
     if (!layoutHasContent(layout) && authoring.guides.length === 0 && !background) { blank(); return; }
     setConfirm({
       title: "清空畫布重來",
@@ -503,6 +506,7 @@ export function OrganizerMapPanel({ detail, onChanged, onSection, onNextSection,
     onSave: () => { void saveMap(); },
   } : undefined;
 
+  const venueBuilding = venueBuildingFor(venueSpaceId);
   const activeScopeTitle = `${organizerDayLabel(detail.draft.event.days, periodKey)} · ${organizerVenueSpaceLabel(detail.venueCatalog, venueSpaceId)}`;
 
   // Rendered inside MapEditorSurface's <dialog> so full-window showModal() top-layer never traps them behind its backdrop.
@@ -537,6 +541,7 @@ export function OrganizerMapPanel({ detail, onChanged, onSection, onNextSection,
       recognitionPaused={savingMap || loadingMap || planFeedback.pending}
       scope={scope}
       areaLabels={assignment?.areaLabels}
+      venueBuilding={venueBuilding}
       focusTarget={focusTarget}
       authoring={authoring}
       backgroundImageUrl={background || undefined}
@@ -568,6 +573,7 @@ export function OrganizerMapPanel({ detail, onChanged, onSection, onNextSection,
                 <input type="file" accept="image/jpeg,image/png,image/webp" disabled={!editable || !assignment || planFeedback.pending} onChange={handlePlanFileChange} />
               </label>
               <button type="button" disabled={!editable || !assignment} onClick={startBlank}>建立空白畫布</button>
+              {venueBuilding && <button type="button" disabled={!editable || !assignment} onClick={() => { if (assignment) startWith(createVenueBuildingLayout(assignment.mapTemplate, venueBuilding)); }}>從場館建築開始</button>}
               {sameSpaceMaps.map((map) => <button type="button" key={map.id} disabled={!editable} onClick={() => copyFromMap(map)}>
                 從「{organizerDayLabel(detail.draft.event.days, map.periodKey)}」複製版面
               </button>)}

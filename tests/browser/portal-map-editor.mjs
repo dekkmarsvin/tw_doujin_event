@@ -6,20 +6,22 @@
 import assert from "node:assert/strict";
 import { base, start } from "./support/journey.mjs";
 
+// A hall whose building is built in, so its walls can be placed on the map.
+const HALL = "taipei-hakka-cultural-center-5f-exhibition-hall";
 const CODES = Array.from({ length: 8 }, (_, index) => `A${String(index + 1).padStart(2, "0")}`);
 const layout = {
   width: 800, height: 600, floor: { x: 20, y: 20, width: 760, height: 560 }, pillars: [], landmarks: [], accessPoints: [],
   rows: [{ label: "A", orientation: "vertical", slots: CODES.map((code, index) => ({ code, rect: { x: 200, y: 120 + index * 30, width: 40, height: 30 } })) },
     { label: "C", orientation: "vertical", slots: [{ code: "C01", rect: { x: 600, y: 120, width: 40, height: 30 } }] }],
 };
-const map = { id: "map-one", periodKey: "day-1", venueSpaceId: "hall", status: "draft", mapRevision: 1, updatedAt: 1, boothCodes: CODES };
+const map = { id: "map-one", periodKey: "day-1", venueSpaceId: HALL, status: "draft", mapRevision: 1, updatedAt: 1, boothCodes: CODES };
 const event = { id: "map-fixture", tentativeName: "地圖編輯測試", eventId: "map-test", status: "draft", version: 1, edition: 1,
   createdAt: 1, updatedAt: 1, updatedByRole: "owner", role: "owner", workspaceMode: "binder" };
 const detail = { event: { ...event, eventIdLocked: true }, publicationAvailable: true,
   draft: { schema: "organizer-event-draft/1", event: { id: "map-test", name: "地圖編輯測試", days: [{ id: "day-1", label: "第 1 天", date: "2027-01-01" }] },
-    venue: { assignments: [{ venueId: "venue", venueSpaceId: "hall", areaIds: [], mapTemplate: "blank" }] }, officialSource: { label: "", url: null } },
-  venueCatalog: { venues: [{ id: "venue", name: "測試館", spaces: [{ id: "hall", name: "一樓" }] }] }, revisions: [],
-  import: { rows: CODES.map((code, index) => ({ sourceRow: index + 1, dayId: "day-1", venueSpaceId: "hall", codes: [code], circleName: `社團 ${code}` })) },
+    venue: { assignments: [{ venueId: "venue", venueSpaceId: HALL, areaIds: [], mapTemplate: "blank" }] }, officialSource: { label: "", url: null } },
+  venueCatalog: { venues: [{ id: "venue", name: "測試館", spaces: [{ id: HALL, name: "一樓" }] }] }, revisions: [],
+  import: { rows: CODES.map((code, index) => ({ sourceRow: index + 1, dayId: "day-1", venueSpaceId: HALL, codes: [code], circleName: `社團 ${code}` })) },
   workspace: { mode: "binder", onboardingCompletedAt: 1, resume: { guidedTask: "identity_source", section: "map" },
     readiness: { completed: 3, total: 5, suggestedNextSection: "map", blockers: [],
       sections: ["event", "venue", "import", "map", "review"].map((id) => ({ id, state: "available" })) } } };
@@ -96,6 +98,20 @@ try {
   await journey.capture(page, "map-editor-wall");
   await page.locator(`label:has(> span:text-is("區域類型")) select`).selectOption("walkway");
   assert.equal(await page.getByLabel("顯示名稱", { exact: true }).inputValue(), "可通行區域");
+
+  // The hall's own walls go in around what is already drawn, in one step.
+  const canvasText = (text) => page.locator("#map-layout-editor-canvas").getByText(text, { exact: true });
+  const placed = () => page.locator("#map-layout-editor-canvas [data-slot-code] rect:first-of-type").evaluateAll((rects) => rects.map((rect) => ["x", "y", "width", "height"].map((name) => rect.getAttribute(name)).join()));
+  const booths = await placed();
+  await page.getByText("設施與外框 ▾", { exact: true }).click();
+  await page.getByRole("button", { name: "套用場館建築" }).click();
+  await canvasText("旋轉樓梯").first().waitFor();
+  assert.ok(booths.length);
+  assert.deepEqual(await placed(), booths, "the booths stay where they were");
+  assert.ok(await canvasText("可通行區域").count(), "and so do the other areas");
+  await journey.capture(page, "map-editor-venue-building");
+  await undo.click();
+  assert.equal(await canvasText("旋轉樓梯").count(), 0, "one undo takes the whole building away");
   await journey.finish();
 } catch (error) {
   await journey.abort(error);

@@ -1,0 +1,97 @@
+import { createBlankEventMapLayout, type EventMapLayout, type MapPoint } from "./event-map";
+import { polygonBounds, type MapShape } from "./map-shape-geometry";
+
+/** The parts of a hall that stay put from one event to the next, drawn as a
+ * small map of its own. Entrances are left out: each event picks its own. */
+export type VenueBuilding = Pick<EventMapLayout, "width" | "height" | "floor" | "pillars" | "landmarks"> & Required<Pick<EventMapLayout, "servicePoints">>;
+
+const tenth = (value: number) => Math.round(value * 10) / 10;
+
+/** 客家文化中心 5F 展場。依竣工圖 A2-07 屋頂展覽場所平面圖（111 年 8 月，第 1 版）
+ * https://ssl.thcp.org.tw/uploads/articles/3jmFK3EnXv72urguT9Qxmxl2nBD3HS.pdf
+ * Written in centimetres from the centre of the hall, x and y as printed on the
+ * drawing; `at` turns that a quarter turn left, the way events draw this hall. */
+function hakka5F(): VenueBuilding {
+  const CM_PER_UNIT = 2.5, MARGIN = 60, HALF_X = 2055, HALF_Y = 1728;
+  const at = (x: number, y: number): MapPoint => ({ x: tenth((y + HALF_Y) / CM_PER_UNIT + MARGIN), y: tenth((HALF_X - x) / CM_PER_UNIT + MARGIN) });
+  const box = (x0: number, y0: number, x1: number, y1: number) => polygonBounds([at(x0, y0), at(x1, y1)]);
+  const polygon = (points: [number, number][]): MapShape => {
+    const placed = points.map(([x, y]) => at(x, y));
+    return { ...polygonBounds(placed), points: placed };
+  };
+  const arc = (radius: number, from: number, to: number, steps: number) => Array.from({ length: steps + 1 }, (_, index): [number, number] => {
+    const angle = (from + (to - from) * index / steps) * Math.PI / 180;
+    return [radius * Math.cos(angle), radius * Math.sin(angle)];
+  });
+  const wall = (id: string, rect: MapShape) => ({ id, kind: "blocked" as const, label: "", rect });
+  return {
+    width: 2 * (HALF_Y / CM_PER_UNIT + MARGIN), height: 2 * (HALF_X / CM_PER_UNIT + MARGIN),
+    floor: box(-HALF_X, -HALF_Y, HALF_X, HALF_Y),
+    pillars: [-1, 1].flatMap(right => [-1, 1].flatMap(down => [[2030, 1700], [1480, 1700], [2030, 1150]].map(([x, y]) => box(right * x - 22, down * y - 22, right * x + 22, down * y + 22))))
+      .map((rect, index) => ({ id: `pillar-${index + 1}`, ...rect })),
+    // Walls carry no name: the marks below already say what is behind them.
+    landmarks: [
+      // Each stairwell is drawn together with the plant room behind it.
+      wall("stairwell-b", box(1315, -380, HALF_X, 381)),
+      wall("stairwell-a", box(-HALF_X, -444, -1302, 443)),
+      wall("lift", polygon([[450, -275], [698, -275], [722, -200], [737, -137], [750, 0], [737, 137], [722, 200], [698, 275], [450, 275]])),
+      // The opening in the floor: the round well and the flight that leaves it.
+      wall("spiral-stair", polygon([...arc(353, 138, 222, 12), ...arc(172, 222, 498, 32)])),
+      wall("restroom-men", polygon([[1315, 381], [1315, 711], [1523, 711], [1523, 696], [1330, 696], [1330, 381]])),
+      wall("restroom-women", polygon([[1673, 711], [1883, 711], [1883, 381], [1868, 381], [1868, 696], [1673, 696]])),
+      // The store room is used by events, so only its partition is drawn.
+      wall("store-1", box(-1431, 443, -1416, 555)),
+      wall("store-2", box(-1431, 877, -1416, HALF_Y)),
+    ],
+    servicePoints: [
+      { id: "men", kind: "toilet", label: "男廁", ...at(1440, 546) },
+      { id: "women", kind: "toilet", label: "女廁", ...at(1790, 546) },
+      { id: "stairs-b", kind: "stairs", ...at(1500, 0) },
+      { id: "stairs-a", kind: "stairs", ...at(-1480, 0) },
+      { id: "stairs-spiral", kind: "stairs", label: "旋轉樓梯", ...at(-230, 0) },
+      { id: "lift", kind: "elevator", ...at(560, 0) },
+    ],
+  };
+}
+
+const BUILDINGS: ReadonlyMap<string, VenueBuilding> = new Map([
+  ["taipei-hakka-cultural-center-5f-exhibition-hall", hakka5F()],
+]);
+
+export function venueBuildingFor(venueSpaceId: string): VenueBuilding | null {
+  return BUILDINGS.get(venueSpaceId) ?? null;
+}
+
+/**
+ * Fits a building to the map's own outline and swaps it in for the outline,
+ * pillars and walls. Booths, entrances, notes and other areas are the event's
+ * and stay as they are; a service already marked nearby is not marked twice.
+ * The result is ordinary map content: later changes here never reach it.
+ */
+export function applyVenueBuilding(layout: EventMapLayout, building: VenueBuilding): EventMapLayout {
+  const { floor: from } = building, { floor: to } = layout;
+  const scaleX = to.width / from.width, scaleY = to.height / from.height;
+  const point = ({ x, y }: MapPoint) => ({ x: tenth(to.x + (x - from.x) * scaleX), y: tenth(to.y + (y - from.y) * scaleY) });
+  const place = ({ x, y, width, height, points }: MapShape): MapShape => {
+    const placed = (points ?? [{ x, y }, { x: x + width, y: y + height }]).map(point);
+    return { ...polygonBounds(placed), ...(points ? { points: placed } : {}) };
+  };
+  const services = layout.servicePoints ?? [];
+  const added = building.servicePoints.map((service) => ({ ...service, id: globalThis.crypto.randomUUID(), ...point(service) }))
+    .filter(({ kind, x, y }) => !services.some((marked) => marked.kind === kind && Math.hypot(marked.x - x, marked.y - y) < to.width / 5));
+  return {
+    ...layout,
+    floor: place(from),
+    pillars: building.pillars.map(({ id, ...rect }) => ({ id, ...place(rect) })),
+    landmarks: [
+      ...layout.landmarks.filter(({ kind }) => kind !== "blocked"),
+      ...building.landmarks.map((landmark) => ({ ...landmark, id: globalThis.crypto.randomUUID(), rect: place(landmark.rect) })),
+    ],
+    ...(services.length || added.length ? { servicePoints: [...services, ...added] } : {}),
+  };
+}
+
+/** A new map that starts from the building instead of an empty canvas. */
+export function createVenueBuildingLayout(template: string, building: VenueBuilding): EventMapLayout {
+  return applyVenueBuilding({ ...createBlankEventMapLayout(template, building.width, building.height), floor: building.floor }, building);
+}
