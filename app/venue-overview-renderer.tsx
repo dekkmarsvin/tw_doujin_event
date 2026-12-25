@@ -61,6 +61,8 @@ const RAIL_COLORS = {
   brown: "#C48C31",
 } as const;
 
+const STATION_FILLS = { green: "#DDF1E3", blue: "#DCEBF7", red: "#FBDDE1", brown: "#F5EAD7" } as const;
+
 const AREA_FILLS = {
   park: "#CCEAD5",
   corridor: "#E3EFE6",
@@ -733,7 +735,7 @@ export default function VenueOverviewRenderer({
               const start = -(13 + 4 + chars.length * 11) / 2;
               return (
                 <g key={station.id} transform={`translate(${station.x}, ${station.y})`}>
-                  <rect x={-station.length / 2} y={-10} width={station.length} height={20} rx={4} transform={`rotate(${station.angle})`} fill="#FBDDE1" stroke={pillColor} strokeWidth={1.3} />
+                  <rect x={-station.length / 2} y={-10} width={station.length} height={20} rx={4} transform={`rotate(${station.angle})`} fill={STATION_FILLS[station.color]} stroke={pillColor} strokeWidth={1.3} />
                   <g transform={`translate(${ux * (start + 6.5)}, ${uy * (start + 6.5)})`}>
                     <rect x={-badge / 2} y={-6.5} width={badge} height={13} rx={6.5} fill={pillColor} />
                     <text y={0.5} textAnchor="middle" dominantBaseline="central" fill="#FFFFFF" fontSize={7} fontWeight={700}>{station.code}</text>

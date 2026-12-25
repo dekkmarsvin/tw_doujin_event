@@ -1,5 +1,6 @@
 import type { EventDefinition } from "./event-catalog";
 import type { EventMapLayout } from "./event-map";
+import { hakka } from "./hakka-overview";
 import type { OverviewBuilding, VenueOverviewRecord } from "./venue-overview.mjs";
 import { zhengyan } from "./zhengyan-overview";
 
@@ -62,7 +63,7 @@ function nangang(venueId: string): ReaderOverview {
 export function readerOverview(event: Pick<EventDefinition, "venueAssignments" | "venueOverview">): ReaderOverview | null {
   if (event.venueOverview) return event.venueOverview;
   const id = event.venueAssignments[0]?.venueId;
-  const plan = id === expo ? zhengyan : id === hall1 || id === hall2 ? nangang(id) : null;
+  const plan = id === expo ? zhengyan : id === hakka.venueId ? hakka : id === hall1 || id === hall2 ? nangang(id) : null;
   return plan && event.venueAssignments.every(space =>
     space.venueId === id && plan.buildings.some(b => b.venueSpaceId === space.venueSpaceId)) ? plan : null;
 }
@@ -78,6 +79,12 @@ export function venueOrientation(venueId: string, layout?: Pick<EventMapLayout, 
     return { north: -26, turn: 90, hint, entry } as const;
   }
   if (venueId === expo) return { north: 0, turn: 90, hint: "expoDirection", entry } as const;
+  if (venueId === hakka.venueId) {
+    // Upright plans put the hall's south-east end (~147° bearing) at the top.
+    // The official drawing is landscape and a quarter turn off, so no flight for it.
+    const floor = layout?.floor;
+    return floor && floor.width > floor.height ? null : { north: 0, turn: -147, hint: "hakkaDirection", entry } as const;
+  }
   if (venueId !== hall1 && venueId !== hall2) return null;
   // Jingmao 2nd Rd faces the west edge of Hall 1 and east edge of Hall 2.
   // Keep north up unless the main entrance corroborates a quarter turn.

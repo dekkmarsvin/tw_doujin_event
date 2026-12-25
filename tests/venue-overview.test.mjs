@@ -31,6 +31,9 @@ test("reader sketches cover only known single-venue assignments and defer to pub
   const plan = venueAssignments => readerOverview({ venueAssignments });
   assert.equal(plan([expo]).buildings.find(b => b.venueSpaceId)?.venueSpaceId, expo.venueSpaceId);
   assert.deepEqual(plan(floors).buildings.filter(b => b.venueSpaceId).map(b => b.venueSpaceId).sort(), floors.map(f => f.venueSpaceId));
+  const hakka = { venueId: "taipei-hakka-cultural-center", venueSpaceId: "taipei-hakka-cultural-center-5f-exhibition-hall" };
+  assert.deepEqual(plan([hakka]).buildings.filter(b => b.venueSpaceId).map(b => b.venueSpaceId), [hakka.venueSpaceId]);
+  assert.equal(plan([hakka, expo]), null);
   assert.equal(plan([...floors, expo]), null);
   assert.equal(plan([...floors, { venueId, venueSpaceId: "other" }]), null);
   assert.equal(plan(multiEvent.venueAssignments), null);
@@ -83,6 +86,15 @@ test("flight follows the public entrance and the road side on the selected hall'
   layout.accessPoints.pop();
   assert.equal(venueOrientation(one, layout).entry, undefined);
   assert.equal(venueOrientation(two, layout).turn, 0);
+});
+
+test("the Hakka hall turns its south-east end up, and only for plans drawn that way", () => {
+  const id = "taipei-hakka-cultural-center";
+  const upright = venueOrientation(id, { floor: { x: 0, y: 0, width: 1212, height: 1616 }, accessPoints: [] });
+  assert.equal(upright.hint, "hakkaDirection");
+  // The compass ends pointing down and to the left: the top of the plan is south-east.
+  assert.equal(upright.north + upright.turn, -147);
+  assert.equal(venueOrientation(id, { floor: { x: 0, y: 0, width: 1616, height: 1212 }, accessPoints: [] }), null);
 });
 
 test("single-venue overview eligibility requires single venueId and full assignment coverage", () => {
