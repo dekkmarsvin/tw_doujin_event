@@ -5,9 +5,9 @@ import type { OverviewBuilding, OverviewPoint } from "./venue-overview.mjs";
 // 地標、園區北側環路與大同大學建物依 Google 地圖校正。
 // https://historygis.udd.gov.taipei/urban/ · https://www.expopark.taipei/FieldInfo_Detail.aspx?n=205&s=1
 type XY = [number, number];
-const points = (...pairs: XY[]) => pairs.map(([x, y]) => ({ x, y }));
+export const points = (...pairs: XY[]) => pairs.map(([x, y]) => ({ x, y }));
 
-function roof(id: string, label: string, points: OverviewPoint[]): OverviewBuilding {
+export function roof(id: string, label: string, points: OverviewPoint[]): OverviewBuilding {
   const xs = points.map(p => p.x), ys = points.map(p => p.y);
   const x = Math.min(...xs), y = Math.min(...ys);
   const width = Math.max(...xs) - x, height = Math.max(...ys) - y;

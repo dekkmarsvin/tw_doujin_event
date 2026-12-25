@@ -5,6 +5,20 @@ import { venueOrientation, type ReaderOverview } from "./reader-venue-overview";
 type Direction = "in" | "out";
 type ElementRef = RefObject<HTMLDivElement | null>;
 
+// Size of the roof on screen along the floor plan's own axes.
+function roofSpan(roof: SVGGraphicsElement, box: DOMRect, turn: number) {
+  const outline = roof.querySelector<SVGPolygonElement>("polygon[data-roof-lit]");
+  if (turn % 90 === 0 || !outline) return turn % 180 ? { width: box.height, height: box.width } : box;
+  const matrix = outline.getScreenCTM()!;
+  const radians = turn * Math.PI / 180;
+  const corners = Array.from(outline.points, point => point.matrixTransform(matrix));
+  const span = (x: number, y: number) => {
+    const along = corners.map(corner => corner.x * x + corner.y * y);
+    return Math.max(...along) - Math.min(...along);
+  };
+  return { width: span(Math.cos(radians), -Math.sin(radians)), height: span(Math.sin(radians), Math.cos(radians)) };
+}
+
 // Both layers share the same moving centre. The floor keeps its fitted CSS
 // transform, so finishing or cancelling needs no write to the viewport.
 function fly(
@@ -23,8 +37,9 @@ function fly(
   const fy = (hall.y + hall.height / 2) * unit;
   const sx = start.left + start.width / 2;
   const sy = start.top + start.height / 2;
-  const ratioX = (turn ? start.height : start.width) / (hall.width * unit);
-  const ratioY = (turn ? start.width : start.height) / (hall.height * unit);
+  const across = roofSpan(roof, start, turn);
+  const ratioX = across.width / (hall.width * unit);
+  const ratioY = across.height / (hall.height * unit);
   // Match footprint area, avoiding extreme magnification on a narrow roof.
   const ratio = Math.sqrt(ratioX * ratioY);
   if (!(ratio > 0 && Number.isFinite(ratio))) return [];
