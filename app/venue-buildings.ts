@@ -81,9 +81,53 @@ function expoDome(): VenueBuilding {
   };
 }
 
+/** 駁二藝術特區的倉庫。依開拓動漫 2026 駁二動漫祭攤位配置圖，底圖是各倉庫的建築圖
+ * https://www.f-2.com.tw/wp-content/uploads/2026/11/2026_FFK_map_2400x1152_sRGB.jpg
+ * In pixels of that sheet, the same way up; two corners make a box. The organizer moves
+ * its own partitions and store rooms every year, so only what the 2024, 2025 and
+ * 2026 sheets all show is here. */
+function pier2(outline: [number, number][], walls: Record<string, [number, number][]>, more: { pillars?: [number, number][]; toilet?: [number, number] } = {}): VenueBuilding {
+  const SCALE = 2, MARGIN = 100, PILLAR = 4;
+  const left = Math.min(...outline.map(([x]) => x)), top = Math.min(...outline.map(([, y]) => y));
+  const at = (x: number, y: number): MapPoint => ({ x: tenth((x - left) * SCALE + MARGIN), y: tenth((y - top) * SCALE + MARGIN) });
+  const shape = (corners: [number, number][]): MapShape => {
+    const placed = corners.map(([x, y]) => at(x, y));
+    return { ...polygonBounds(placed), ...(corners.length > 2 ? { points: placed } : {}) };
+  };
+  const floor = shape(outline);
+  return {
+    width: floor.width + 2 * MARGIN, height: floor.height + 2 * MARGIN, floor,
+    pillars: (more.pillars ?? []).map(([x, y], index) => ({ id: `pillar-${index + 1}`, ...shape([[x - PILLAR, y - PILLAR], [x + PILLAR, y + PILLAR]]) })),
+    landmarks: Object.entries(walls).map(([id, corners]) => ({ id, kind: "blocked", label: "", rect: shape(corners) })),
+    servicePoints: more.toilet ? [{ id: "toilet", kind: "toilet", ...at(...more.toilet) }] : [],
+  };
+}
+
 const BUILDINGS: ReadonlyMap<string, VenueBuilding> = new Map([
   ["taipei-hakka-cultural-center-5f-exhibition-hall", hakka5F()],
   ["zhengyan-exhibition-area", expoDome()],
+  // 駁二 P2。左牆兩處內縮；上方兩間房與斜牆的控制室、下牆的設備櫃不開放。
+  ["venue-space-eadbca63-d6ff-4e2c-ba17-babddf136acd", pier2(
+    [[82, 80.5], [450.5, 80.5], [450.5, 1123.5], [82, 1123.5], [82, 1043], [98.5, 1043], [98.5, 965], [82, 965], [82, 318], [98.5, 318], [98.5, 241], [82, 241]],
+    { "top-left": [[82, 80.5], [110.5, 241]], "top-right": [[381.5, 80.5], [450.5, 80.5], [450.5, 321], [417.5, 321], [381.5, 241]], cabinets: [[222.5, 1109], [364.5, 1123.5]] },
+  )],
+  // 駁二 P3。下方中間兩格有時是倉庫、有時是攤位，不算建築。
+  ["venue-space-19eb8f3b-741d-484d-a1d8-f31a0fac33b1", pier2(
+    [[556.5, 81], [923, 81], [923, 1117], [556.5, 1117], [556.5, 318], [573, 318], [573, 241], [556.5, 241]],
+    { "bottom-left": [[556.5, 1038.5], [706, 1117]], "bottom-right": [[848.5, 1043], [923, 1117]] },
+  )],
+  // 駁二 B4。電機／消防機房裡側有一間從場內進出的廁所。
+  ["venue-space-b5f160f6-1aca-40d3-aaca-beed918fc405", pier2(
+    [[1378.5, 101], [1621, 101], [1621, 1083], [1378.5, 1083]],
+    { "plant-room": [[1378.5, 101], [1467.5, 101], [1467.5, 203.5], [1428, 203.5], [1428, 165], [1378.5, 165]] },
+    { toilet: [1393, 183] },
+  )],
+  // 駁二自行車倉庫。中央一排 13 根柱子，右下長條房間不開放。
+  ["venue-space-d8ffcedb-e0f7-4ced-bcd6-b4de6c2a912e", pier2(
+    [[1822, 105], [2281, 105], [2281, 1023], [1822, 1023]],
+    { "bottom-right": [[2202, 552.5], [2281, 1023]] },
+    { pillars: Array.from({ length: 13 }, (_, index): [number, number] => [2051.5, 169 + 65.6 * index]) },
+  )],
 ]);
 
 export function venueBuildingFor(venueSpaceId: string): VenueBuilding | null {

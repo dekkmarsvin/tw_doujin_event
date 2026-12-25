@@ -10,6 +10,10 @@ const { validateEventMapLayout } = await environment.runner.import("/app/event-m
 after(() => vite.close());
 
 const HAKKA = "taipei-hakka-cultural-center-5f-exhibition-hall";
+const HALLS = [HAKKA, "zhengyan-exhibition-area",
+  // 駁二 P2、P3、B4、自行車倉庫
+  "venue-space-eadbca63-d6ff-4e2c-ba17-babddf136acd", "venue-space-19eb8f3b-741d-484d-a1d8-f31a0fac33b1",
+  "venue-space-b5f160f6-1aca-40d3-aaca-beed918fc405", "venue-space-d8ffcedb-e0f7-4ced-bcd6-b4de6c2a912e"];
 const building = venueBuildingFor(HAKKA);
 const drawn = {
   version: 2, template: "TAIWAN_GENERIC_V1", width: 900, height: 1100, floor: { x: 100, y: 50, width: 700, height: 1000 },
@@ -58,11 +62,11 @@ test("a closely cropped plan still takes the building: what lies outside the hal
 });
 
 test("a new map can start from the building, and only for halls that have one", () => {
-  for (const id of [HAKKA, "zhengyan-exhibition-area"]) {
+  for (const id of HALLS) {
     const started = createVenueBuildingLayout("TAIWAN_GENERIC_V1", venueBuildingFor(id));
-    assert.deepEqual(validateEventMapLayout(started), { ok: true, errors: [] });
+    assert.deepEqual(validateEventMapLayout(started), { ok: true, errors: [] }, id);
     assert.deepEqual([started.rows, started.accessPoints], [[], []]);
-    assert.ok(started.pillars.length && started.servicePoints.length, id);
+    assert.ok(started.pillars.length + started.landmarks.length, id);
   }
   assert.equal(venueBuildingFor("hall"), null);
 });
