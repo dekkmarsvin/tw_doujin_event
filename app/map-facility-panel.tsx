@@ -20,6 +20,8 @@ function FacilitySymbol({ kind }: { kind: MapFacilityEntry["kind"] | MapLegendEn
   if (isService(kind)) return <svg className={styles.facilitySymbol} viewBox="-12 -12 24 24" aria-hidden="true"><MapServiceBadge kind={kind} /></svg>;
   if (kind === "entrance" || kind === "exit" || kind === "both") return <svg className={styles.facilitySymbol} viewBox="-12 -12 24 24" aria-hidden="true"><MapAccessBadge kind={kind} direction="north" /></svg>;
   if (kind === "pillar") return <svg className={styles.facilitySymbol} viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1" fill="#151918" /></svg>;
+  if (kind === "blocked") return <svg className={styles.facilitySymbol} viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="6" width="16" height="12" fill="#b9bdb8" stroke="#3b423d" strokeWidth="3" /></svg>;
+  if (kind === "walkway") return <svg className={styles.facilitySymbol} viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" fill="#e6f1ea" stroke="#5f8672" strokeWidth="1.5" strokeDasharray="4 2.5" /></svg>;
   return <svg className={styles.facilitySymbol} viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="1.5" fill="#f0eee7" stroke="#89918b" strokeWidth="1.5" /></svg>;
 }
 

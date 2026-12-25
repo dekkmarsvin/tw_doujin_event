@@ -251,6 +251,27 @@ test("the facility list names each access point and each uniquely named area, an
   assert.deepEqual(empty.legend.map((item) => item.label), ["企業攤"], "space marks add no facility legend entries");
 });
 
+test("walls are explained once in the legend, and only a named one can be located", () => {
+  const rect = { x: 0, y: 0, width: 80, height: 6 };
+  const directory = mapFacilityDirectory({
+    accessPoints: [], pillars: [],
+    landmarks: [
+      { id: "wall-1", kind: "blocked", label: "", rect },
+      { id: "wall-2", kind: "blocked", label: "", rect },
+      { id: "stairwell-1", kind: "blocked", label: "樓梯間", rect },
+      { id: "stairwell-2", kind: "blocked", label: "樓梯間", rect },
+      { id: "store", kind: "blocked", label: "儲藏間", rect },
+      { id: "aisle", kind: "walkway", label: "北側走道", rect },
+    ],
+  });
+  assert.deepEqual(directory.entries.map((entry) => [entry.key, entry.ariaLabel]), [
+    ["landmark:store", "儲藏間，牆體／不開放"],
+    ["landmark:aisle", "北側走道，可通行區域"],
+  ]);
+  assert.deepEqual(directory.legend, [{ kind: "blocked", label: "牆體／不開放" }, { kind: "walkway", label: "可通行區域" }]);
+  assert.deepEqual(directory.legend.map((item) => mapLegendLabel(item, "en")), ["Wall / closed area", "Walkway"]);
+});
+
 test("service points name themselves by type and are grouped so the toilets sit together", () => {
   const directory = mapFacilityDirectory({
     accessPoints: [{ id: "side", kind: "both", direction: "east", x: 10, y: 10, label: "側門" }],

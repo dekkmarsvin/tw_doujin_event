@@ -57,7 +57,10 @@ export function mapAccessArrowTransform(point: Pick<MapAccessPoint, "direction" 
   return degrees ? `rotate(${degrees}, ${point.x}, ${point.y})` : undefined;
 }
 
-export type MapLandmarkKind = "enterprise" | "stage" | "other";
+/** `blocked` is a wall or a room nobody may enter; `walkway` is floor readers
+ * can walk on. The rest say what an area is for. */
+export const MAP_LANDMARK_KINDS = ["enterprise", "stage", "other", "blocked", "walkway"] as const;
+export type MapLandmarkKind = (typeof MAP_LANDMARK_KINDS)[number];
 
 /** Venue services a reader looks for, each drawn as one badge at a point. The
  * list is fixed: a badge a reader cannot recognise does not help them. */
@@ -78,6 +81,7 @@ type MapLandmark = {
   id: string;
   kind?: MapLandmarkKind;
   rect: MapShape;
+  /** Empty only on a `blocked` area: a wall needs no name. */
   label: string;
 };
 
@@ -113,6 +117,13 @@ export function resolveMapLandmarkKind(landmark: Pick<MapLandmark, "kind" | "lab
   if (landmark.label === "企業攤") return "enterprise";
   if (landmark.label === "舞台") return "stage";
   return "other";
+}
+
+/** Areas in the order they are painted: walkable floor lies under the other
+ * areas and walls stand over them. The index is the area's place in the layout. */
+export function landmarksInPaintOrder(landmarks: readonly MapLandmark[]): { landmark: MapLandmark; itemIndex: number }[] {
+  const layer = (landmark: MapLandmark) => landmark.kind === "walkway" ? 0 : landmark.kind === "blocked" ? 2 : 1;
+  return landmarks.map((landmark, itemIndex) => ({ landmark, itemIndex })).sort((a, b) => layer(a.landmark) - layer(b.landmark));
 }
 
 function scaleRectBy(rect: MapShape, scaleX: number, scaleY: number): MapShape {
@@ -314,8 +325,8 @@ export function validateEventMapLayout(value: unknown, allowedAreaIds?: readonly
       if (typeof landmark.id !== "string" || !landmark.id.trim()) errors.push("每一個非一般攤位區都必須有 id。" );
       else if (landmarkIds.has(landmark.id)) errors.push(`非一般攤位區 id ${landmark.id} 重複。`);
       else landmarkIds.add(landmark.id);
-      if (typeof landmark.label !== "string" || !landmark.label.trim()) errors.push(`非一般攤位區 ${landmark.id || "未命名"} 必須有顯示名稱。`);
-      if (landmark.kind !== undefined && !["enterprise", "stage", "other"].includes(landmark.kind)) errors.push(`非一般攤位區 ${landmark.id || "未命名"} 的類型無效。`);
+      if (typeof landmark.label !== "string" || (landmark.kind !== "blocked" && !landmark.label.trim())) errors.push(`非一般攤位區 ${landmark.id || "未命名"} 必須有顯示名稱。`);
+      if (landmark.kind !== undefined && !MAP_LANDMARK_KINDS.includes(landmark.kind)) errors.push(`非一般攤位區 ${landmark.id || "未命名"} 的類型無效。`);
       if (!landmark.rect || !finiteShape(landmark.rect, width, height)) errors.push(`非一般攤位區 ${landmark.id || "未命名"} 的形狀無效；多邊形不可自交或超出畫布。`);
     });
   }

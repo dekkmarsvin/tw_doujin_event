@@ -179,6 +179,16 @@ test("rejects malformed or duplicate non-booth landmarks", () => {
   assert.equal(validateEventMapLayout({ ...base, landmarks: [{ id: "stage-1", kind: "billboard", label: "舞台", rect: { x: 10, y: 10, width: 20, height: 10 } }] }).ok, false);
 });
 
+test("a wall may go unnamed; ground readers can walk on must say what it is", () => {
+  const base = { version: 2, template: "TAIWAN_GENERIC_V1", width: 100, height: 100, floor: { x: 0, y: 0, width: 100, height: 100 }, rows: [], pillars: [], accessPoints: [] };
+  const area = (kind, label) => validateEventMapLayout({ ...base, landmarks: [{ id: "area-1", kind, label, rect: { x: 10, y: 10, width: 60, height: 4 } }] }).ok;
+  assert.equal(area("blocked", ""), true);
+  assert.equal(area("blocked", "樓梯間"), true);
+  assert.equal(area("blocked", undefined), false);
+  assert.equal(area("walkway", "北側走道"), true);
+  assert.equal(area("walkway", " "), false);
+});
+
 test("resizes any non-booth landmark rectangle from all four corners", () => {
   const rect = { x: 20, y: 30, width: 40, height: 20 };
   const bounds = { width: 100, height: 100 };

@@ -1,12 +1,12 @@
 "use client";
 
 import { useId, useMemo, useState, type CSSProperties, type KeyboardEvent } from "react";
-import { MAP_AREA_COLORS, MAP_SPACE_MARK_LABELS, type EventMapLayout } from "./event-map";
+import { landmarksInPaintOrder, MAP_AREA_COLORS, MAP_SPACE_MARK_LABELS, resolveMapLandmarkKind, type EventMapLayout } from "./event-map";
 import styles from "./event-map-renderer.module.css";
 import { MAP_MEDIA_LABEL_BAND, mapLabelFontSize, type MapLabelPresentation } from "./map-label-presentation";
 import { DEFAULT_MAP_MARKER_PRESENTATION, layoutMapMarkerLabels, mapMarkerLabelKey, type MapMarkerLabel, type MapMarkerPresentation } from "./map-marker-presentation";
 import { MapAccessBadge, MapMarkerText, MapServiceBadge, MapSpaceMarkDrawing } from "./map-marker-icons";
-import { mapFacilityEntryText, mapFacilityTypeLabel } from "./map-facility-directory";
+import { describeMapFacility, isDrawnAreaKind, mapFacilityEntryText, mapFacilityTypeLabel } from "./map-facility-directory";
 import { useLocale, useMessages } from "./i18n/locale-context";
 import { defineMessages } from "./i18n/messages";
 import { MapNoteDrawing, MapPathDrawing } from "./map-annotation-drawing";
@@ -197,7 +197,11 @@ export default function AccessibleEventMapRenderer({ eventName, layout, slots, s
       const name = Object.hasOwn(areaLabels, region.areaId) ? areaLabels[region.areaId] : region.areaId;
       return <polygon key={region.id} role="img" aria-label={`${region.areaId} · ${name}`} points={region.points.map((point) => `${point.x},${point.y}`).join(" ")} fill={MAP_AREA_COLORS[region.color]} />;
     })}</g>}
-    <g aria-label={t("landmarks")}>{layout.landmarks.map((landmark) => <g key={landmark.id} role={landmark.label ? "img" : undefined} aria-label={landmark.label || undefined}><MapShapeDrawing className={styles.landmark} shape={landmark.rect} /></g>)}</g>
+    <g aria-label={t("landmarks")}>{landmarksInPaintOrder(layout.landmarks).map(({ landmark }) => {
+      const kind = resolveMapLandmarkKind(landmark);
+      const drawn = isDrawnAreaKind(kind);
+      return <g key={landmark.id} role={landmark.label ? "img" : undefined} aria-label={(drawn && landmark.label ? describeMapFacility(landmark.label, kind, locale) : landmark.label) || undefined}><MapShapeDrawing className={drawn ? `${styles.landmark} ${styles[kind]}` : styles.landmark} shape={landmark.rect} /></g>;
+    })}</g>
     {!!layout.spaceMarks?.length && <g className={styles.spaceMarks} aria-label={t("spaceMarks")}>{layout.spaceMarks.map(mark => <g key={mark.id} data-space-mark={mark.id} role="img" aria-label={t(mark.kind)}><MapSpaceMarkDrawing mark={mark} presentation={markerPresentation} /><title>{t(mark.kind)}</title></g>)}</g>}
     {(!!layout.notes?.length || !!layout.paths?.length) && <g aria-label={t("annotations")} pointerEvents="none">{layout.paths?.map(path => <MapPathDrawing key={path.id} path={path} />)}{layout.notes?.map(note => <MapNoteDrawing key={note.id} note={note} presentation={markerPresentation} />)}</g>}
     <g aria-label={t("rows")}>{layout.rows.map((row) => <g key={row.label} data-row={row.label} data-orientation={row.orientation}>
