@@ -45,10 +45,24 @@ test("applying again swaps the building instead of stacking a second one", () =>
   for (const key of ["pillars", "landmarks", "servicePoints"]) assert.equal(twice[key].length, once[key].length, key);
 });
 
+test("a closely cropped plan still takes the building: what lies outside the hall is left out", () => {
+  const hall = venueBuildingFor("zhengyan-exhibition-area");
+  const roomy = { ...drawn, landmarks: [], servicePoints: [], pillars: [], width: 2400, height: 1696, floor: { x: 98, y: 230, width: 2136, height: 1232 } };
+  const cropped = { ...roomy, floor: { x: 0, y: 0, width: 2400, height: 1696 } };
+  const [withMargin, without] = [roomy, cropped].map((layout) => applyVenueBuilding(layout, hall));
+  for (const applied of [withMargin, without]) {
+    assert.deepEqual(validateEventMapLayout(applied), { ok: true, errors: [] });
+    assert.equal(applied.floor.points.length, 6, "the hall keeps its missing corner");
+  }
+  assert.deepEqual([withMargin.servicePoints.length, without.servicePoints.length], [2, 0]);
+});
+
 test("a new map can start from the building, and only for halls that have one", () => {
-  const started = createVenueBuildingLayout("TAIWAN_GENERIC_V1", building);
-  assert.deepEqual(validateEventMapLayout(started), { ok: true, errors: [] });
-  assert.deepEqual([started.rows, started.accessPoints], [[], []]);
-  assert.ok(started.landmarks.length && started.pillars.length && started.servicePoints.length);
+  for (const id of [HAKKA, "zhengyan-exhibition-area"]) {
+    const started = createVenueBuildingLayout("TAIWAN_GENERIC_V1", venueBuildingFor(id));
+    assert.deepEqual(validateEventMapLayout(started), { ok: true, errors: [] });
+    assert.deepEqual([started.rows, started.accessPoints], [[], []]);
+    assert.ok(started.pillars.length && started.servicePoints.length, id);
+  }
   assert.equal(venueBuildingFor("hall"), null);
 });

@@ -54,8 +54,36 @@ function hakka5F(): VenueBuilding {
   };
 }
 
+/** 花博公園爭艷館。L 形外框、柱數與廁所依官網的爭艷館展區平面配置圖
+ * https://www.expopark.taipei/FieldInfo_Detail.aspx?n=205&s=1
+ * That sheet is a small scan marked "about", so the pillar lines and the depth
+ * of the missing corner are the ones the FF47 and PF45 plans agree on. In
+ * metres from the south-west corner, x to the north and y to the east, the way
+ * events draw this hall. */
+function expoDome(): VenueBuilding {
+  const UNITS_PER_M = 20, MARGIN = 170, LENGTH = 106, WIDTH = 60, CORNER = { x: 30.6, y: 12.5 };
+  const at = (x: number, y: number): MapPoint => ({ x: tenth(x * UNITS_PER_M + MARGIN), y: tenth(y * UNITS_PER_M + MARGIN) });
+  const outline = [at(CORNER.x, 0), at(LENGTH, 0), at(LENGTH, WIDTH), at(0, WIDTH), at(0, CORNER.y), at(CORNER.x, CORNER.y)];
+  const lines = [0.3, 15.6, 30.6, 43.2, 55.8, 68.3, 80.9, 93.6, 105.05];
+  // 1.9 m square and flush with the walls; those in the south walls show only in part.
+  const pillar = (x: number, y: number) => polygonBounds([at(Math.max(x - 0.95, y < CORNER.y ? CORNER.x : 0), y - 0.95), at(x + 0.95, y + 0.95)]);
+  return {
+    width: 2 * MARGIN + LENGTH * UNITS_PER_M, height: 2 * MARGIN + WIDTH * UNITS_PER_M,
+    floor: { ...polygonBounds(outline), points: outline },
+    pillars: [...lines.slice(2).map((x) => pillar(x, 0.95)), ...lines.slice(0, 3).map((x) => pillar(x, 13.5)), ...[32.4, 59.05].flatMap((y) => lines.map((x) => pillar(x, y)))]
+      .map((rect, index) => ({ id: `pillar-${index + 1}`, ...rect })),
+    landmarks: [],
+    // Both restrooms are just outside the hall, against its south and north ends.
+    servicePoints: [
+      { id: "south", kind: "toilet", ...at(-3, 44) },
+      { id: "north", kind: "toilet", ...at(LENGTH + 6.5, 11) },
+    ],
+  };
+}
+
 const BUILDINGS: ReadonlyMap<string, VenueBuilding> = new Map([
   ["taipei-hakka-cultural-center-5f-exhibition-hall", hakka5F()],
+  ["zhengyan-exhibition-area", expoDome()],
 ]);
 
 export function venueBuildingFor(venueSpaceId: string): VenueBuilding | null {
@@ -65,7 +93,8 @@ export function venueBuildingFor(venueSpaceId: string): VenueBuilding | null {
 /**
  * Fits a building to the map's own outline and swaps it in for the outline,
  * pillars and walls. Booths, entrances, notes and other areas are the event's
- * and stay as they are; a service already marked nearby is not marked twice.
+ * and stay as they are; a service already marked nearby is not marked twice,
+ * and one that falls off a closely cropped plan is left out.
  * The result is ordinary map content: later changes here never reach it.
  */
 export function applyVenueBuilding(layout: EventMapLayout, building: VenueBuilding): EventMapLayout {
@@ -78,7 +107,8 @@ export function applyVenueBuilding(layout: EventMapLayout, building: VenueBuildi
   };
   const services = layout.servicePoints ?? [];
   const added = building.servicePoints.map((service) => ({ ...service, id: globalThis.crypto.randomUUID(), ...point(service) }))
-    .filter(({ kind, x, y }) => !services.some((marked) => marked.kind === kind && Math.hypot(marked.x - x, marked.y - y) < to.width / 5));
+    .filter(({ kind, x, y }) => x >= 0 && y >= 0 && x <= layout.width && y <= layout.height
+      && !services.some((marked) => marked.kind === kind && Math.hypot(marked.x - x, marked.y - y) < to.width / 5));
   return {
     ...layout,
     floor: place(from),
