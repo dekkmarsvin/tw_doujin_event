@@ -697,7 +697,7 @@ export function PublicationPreview({ event, records, compact = false }: { event:
   if (records.length === 0) return <p>{t("這個社團目前沒有配置攤位，公開頁面不會顯示。")}</p>;
   const record = records[0];
   return <>
-    {records.length > 1 && <p>{t("攤位：{booths}。以下預覽 DAY {day} {booth}，其他攤位的內容相同。", { booths: circleBooths(event, records.map((item) => item.placement), locale)?.summary ?? "", day: record.day, booth: record.code })}</p>}
+    {records.length > 1 && <p>{t("以下內容會顯示在所有攤位：{booths}", { booths: circleBooths(event, records.map((item) => item.placement), locale)?.summary ?? "" })}</p>}
     <div className={styles.previewFrame} aria-label={t("刊登預覽")}>
       <CircleDetails
         record={record}

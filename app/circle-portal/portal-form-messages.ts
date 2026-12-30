@@ -74,7 +74,7 @@ const rows: readonly (readonly [string, string, string])[] = [
   ["品書 {count} 張", "Item list: {count} pages", "お品書き：{count}枚"],
   ["這個社團目前沒有配置攤位，公開頁面不會顯示。", "This circle has no assigned booth and will not appear on the public page.", "このサークルには現在スペースが割り当てられていないため、公開ページには表示されません。"],
   ["攤位：{booths}", "Booths: {booths}", "スペース：{booths}"],
-  ["攤位：{booths}。以下預覽 DAY {day} {booth}，其他攤位的內容相同。", "Booths: {booths}. The preview shows DAY {day}, {booth}; the content is the same at the other booths.", "スペース：{booths}。以下はDAY {day}・{booth}のプレビューです。他のスペースも同じ内容です。"],
+  ["以下內容會顯示在所有攤位：{booths}", "This content will appear at all your booths: {booths}", "以下の内容がすべてのスペースに表示されます：{booths}"],
   ["刊登預覽", "Publication preview", "掲載プレビュー"],
   ["未提供", "Not provided", "未入力"],
   ["筆名", "Pen name", "ペンネーム"],
