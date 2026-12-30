@@ -24,7 +24,7 @@ const FIXTURE_FILES = ["circles.json", "event.json", "map.json", "reference-reco
  * approvals leave them in R2: files, an identity registry, the index, and the
  * index's history copy a rollback restores. The registry starts empty, as a
  * new environment's does. */
-async function publishFixtures(bucket, eventIds, definition) {
+export async function publishFixtures(bucket, eventIds, definition) {
   await bucket.put("registry/1/allocations.json", JSON.stringify({ schema: "circle-id-allocations/1", nextSequence: 1, allocations: [] }));
   await bucket.put("registry/1/evidence.json", JSON.stringify({ schema: "circle-identity-evidence/1", entries: [] }));
   const events = [];
