@@ -6,7 +6,7 @@ import { type CircleCatalogPayload } from "../circle-records";
 import { type EventMapLayout, type MapPoint } from "../event-map";
 import { dayDateLabel, eventDayCalendarDate } from "../event-calendar";
 import { PUBLIC_ORIGIN } from "../seo";
-import { cardGeometry, cardPointToMap, CARD_SIZES, drawCard, exportGif, exportPng, loadImage, readPicture, snapshotMap, type CardScene, type CardSettings } from "./card";
+import { cardGeometry, cardPointToMap, CARD_SIZES, canShareImage, downloadBlob, drawCard, exportGif, loadImage, pngFile, readPicture, snapshotMap, type CardScene, type CardSettings } from "./card";
 import { drawCallout, type CalloutScene } from "./callout";
 import { boothFacts } from "./post";
 import "./style.css";
@@ -132,18 +132,33 @@ export default function BoothGuideEditor({ event, day, venueId, layout, placemen
     const index = drag.current.index; drag.current.moved = true;
     setWaypoints(current => current.map((item, i) => i === index ? point : item));
   }
+  const makePng = () => pngFile(placement.boothCode, target => { if (callout) drawCallout(target, calloutScene!); else drawCard(target, scene!); });
   async function download(kind: "png" | "gif") {
     if (!scene || busy !== null) return;
     setPlaying(false); setMode("view"); setNotice(""); setBusy(0);
-    try { if (kind === "png") await exportPng(placement.boothCode, target => { if (callout) drawCallout(target, calloutScene!); else drawCard(target, scene); }); else await exportGif(scene, setBusy); setNotice(t("{format} 已下載。", { format: kind.toUpperCase() })); }
+    try { if (kind === "png") { const file = await makePng(); downloadBlob(file, file.name); } else await exportGif(scene, setBusy); setNotice(t("{format} 已下載。", { format: kind.toUpperCase() })); }
     catch { setNotice(t("下載失敗，請重試。")); }
     finally { setBusy(null); }
+  }
+  async function share() {
+    if (!scene || busy !== null) return;
+    setPlaying(false); setMode("view"); setNotice(""); setBusy(0);
+    try {
+      const file = await makePng();
+      setBusy(null);
+      // The post already ends with the page link, so no separate url is passed.
+      await navigator.share({ files: [file], text: post });
+    } catch (error) {
+      // Closing the share sheet is a choice, not a failure.
+      if (!(error instanceof DOMException && error.name === "AbortError")) setNotice(t("無法開啟分享，請改用下載與複製貼文文字。"));
+    } finally { setBusy(null); }
   }
   async function copyPost() {
     try { await navigator.clipboard.writeText(post); setPostNotice("已複製貼文文字。"); }
     catch { postBox.current?.focus(); postBox.current?.select(); setPostNotice("無法自動複製，文字已選取，請自行複製。"); }
   }
   const disabled = busy !== null;
+  const [shareable] = useState(canShareImage);
   const [width, height] = CARD_SIZES[callout ? "portrait" : settings.format];
   const colorLabel = callout ? t("重點顏色") : t("路線顏色");
   return <div className="workspace">
@@ -184,7 +199,7 @@ export default function BoothGuideEditor({ event, day, venueId, layout, placemen
         <canvas ref={canvas} width={width} height={height} aria-label={callout ? t("攤位導引圖預覽") : t("攤位導引圖預覽；使用畫路線後可點選轉彎點")} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={() => { drag.current = null; }} onPointerCancel={() => { drag.current = null; }} style={{ touchAction: mode === "view" ? "auto" : "none", width: `min(100%, ${75 * width / height}vh)` }} />
       </div>
       {callout ? <div className="preview-gap" /> : <p className="preview-hint">{mode === "draw" ? t("編輯中的編號圓點不會出現在下載圖片。") : mode === "start" ? t("點一下地圖，設定出發位置。") : t("PNG 保留完整路線；GIF 會沿著你畫的路線移動。")}</p>}
-      <div className="export-bar"><div><strong>{t("準備分享你的攤位")}</strong>{!callout && <p>{t("GIF 最長邊 900 px，循環播放。")}</p>}</div><div className="export-actions"><button type="button" className={callout ? "primary" : ""} disabled={!scene || disabled || pictureBusy} onClick={() => void download("png")}>{t("下載 PNG")}</button>{!callout && <button type="button" className="primary" disabled={!scene || !route || disabled || pictureBusy} onClick={() => void download("gif")}>{t("下載 GIF")}<span>↗</span></button>}</div></div>
+      <div className="export-bar"><div><strong>{t("準備分享你的攤位")}</strong>{!callout && <p>{t("GIF 最長邊 900 px，循環播放。")}</p>}</div><div className="export-actions"><button type="button" className={callout ? "primary" : ""} disabled={!scene || disabled || pictureBusy} onClick={() => void download("png")}>{t("下載 PNG")}</button>{shareable && <button type="button" disabled={!scene || disabled || pictureBusy} onClick={() => void share()}>{t("分享圖片與文字")}</button>}{!callout && <button type="button" className="primary" disabled={!scene || !route || disabled || pictureBusy} onClick={() => void download("gif")}>{t("下載 GIF")}<span>↗</span></button>}</div></div>
       {busy !== null && <div className="progress" role="status"><progress max={100} value={busy} />{t("正在製作檔案…")}{busy}%</div>}
       <p className="feedback" role="status">{t(notice)}</p>
       <div className="post-panel"><label>{t("貼文文字")}<textarea ref={postBox} rows={8} value={post} onChange={e => { setPost(e.target.value); setPostNotice(""); }} /></label>

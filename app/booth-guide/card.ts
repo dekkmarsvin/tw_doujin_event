@@ -283,10 +283,16 @@ export function downloadBlob(blob: Blob, name: string) {
   anchor.href = url; anchor.download = name; anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
-export async function exportPng(booth: string, draw: (canvas: HTMLCanvasElement) => void) {
+export async function pngFile(booth: string, draw: (canvas: HTMLCanvasElement) => void) {
   const canvas = document.createElement("canvas"); draw(canvas);
   const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(value => value ? resolve(value) : reject(new Error("圖片製作失敗，請重試。")), "image/png"));
-  downloadBlob(blob, `${booth}-攤位導引.png`);
+  return new File([blob], `${booth}-攤位導引.png`, { type: "image/png" });
+}
+
+/** Desktop Firefox and older browsers either cannot share or cannot share files. */
+export function canShareImage() {
+  return typeof navigator.share === "function" && typeof navigator.canShare === "function"
+    && navigator.canShare({ files: [new File(["x"], "guide.png", { type: "image/png" })], text: "x" });
 }
 
 export async function exportGif(scene: CardScene, report: (percent: number) => void) {
