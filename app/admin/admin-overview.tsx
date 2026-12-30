@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { listOrganizerEvents, type OrganizerEventSummary } from "../organizer-client";
 import { PUBLISHED_EVENTS, getPublishedEvent, parseEventDefinition, type EventDefinition } from "../event-catalog";
 import { listWithdrawnEvents } from "../circle-editor-client";
+import { DeleteDraftButton } from "./admin-delete-draft";
 import { EventVisibilityButton } from "./admin-event-visibility";
 import { eventsByProximity, taipeiDate } from "../event-calendar";
 import { adminHref } from "./admin-navigation";
@@ -31,6 +32,7 @@ function AdminDashboard({ queueState, mode }: { queueState?: ReturnType<typeof u
   const [candidates, setCandidates] = useState<OrganizerEventSummary[] | null>(null);
   const [withdrawn, setWithdrawn] = useState<EventDefinition[]>([]);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
   const [today] = useState(() => taipeiDate(Date.now()));
   const sequence = useRef({ value: 0 });
@@ -45,6 +47,11 @@ function AdminDashboard({ queueState, mode }: { queueState?: ReturnType<typeof u
     } catch (failure) { if (request === sequence.current.value) setError(failure instanceof Error ? failure.message : "無法取得活動工作版次。"); }
   }, [mode]);
   useEffect(() => { const requests = sequence.current; queueMicrotask(() => void loadCandidates()); return () => { ++requests.value; }; }, [loadCandidates]);
+  const draftDeleted = (id: string) => {
+    setCandidates(current => current?.filter(item => item.id !== id) ?? null);
+    setNotice("草稿已刪除。");
+    void loadCandidates();
+  };
   // The queue refreshes itself; the dashboard keeps its other two reads on the same rhythm.
   useVisibleRefresh(() => { void operations.load(true); void loadCandidates(); }, ADMIN_REFRESH_INTERVAL);
   const queue = queueState?.queue;
@@ -66,7 +73,8 @@ function AdminDashboard({ queueState, mode }: { queueState?: ReturnType<typeof u
           {queueState?.loadError && <><p className={styles.error} role="alert">待審摘要更新失敗：{queueState.loadError}</p>
             {queueState.updatedAt && <p className={ui.status}>待審摘要更新於 {adminDate(queueState.updatedAt)}</p>}</>}
           {error && <><p className={styles.error} role="alert">活動內容更新失敗：{error}</p>{updatedAt && <p className={ui.status}>活動內容更新於 {adminDate(updatedAt)}</p>}</>}
-          <AdminEventList candidates={candidates} withdrawn={withdrawn} readFailed={!!error} queue={queue} today={today} />
+          {notice && <p role="status" className={styles.notice}>{notice}</p>}
+          <AdminEventList onDraftDeleted={draftDeleted} candidates={candidates} withdrawn={withdrawn} readFailed={!!error} queue={queue} today={today} />
         </> : <section className={styles.card} aria-labelledby="tasks-heading"><h3 id="tasks-heading">需要處理</h3>
           {queueState?.loadError && <><p className={styles.error} role="alert">待審摘要更新失敗：{queueState.loadError}</p>
             {queueState.updatedAt && <p className={ui.status}>待審摘要更新於 {adminDate(queueState.updatedAt)}</p>}</>}
@@ -110,7 +118,7 @@ function AdminDashboard({ queueState, mode }: { queueState?: ReturnType<typeof u
   </>;
 }
 
-function AdminEventList({ candidates, withdrawn, readFailed, queue, today }: { candidates: OrganizerEventSummary[] | null; withdrawn: EventDefinition[]; readFailed: boolean; queue: ReviewQueue | null | undefined; today: string }) {
+function AdminEventList({ onDraftDeleted, candidates, withdrawn, readFailed, queue, today }: { onDraftDeleted: (id: string) => void; candidates: OrganizerEventSummary[] | null; withdrawn: EventDefinition[]; readFailed: boolean; queue: ReviewQueue | null | undefined; today: string }) {
   const groups = groupAdminEvents(candidates ?? [], PUBLISHED_EVENTS, today, withdrawn);
   // Groups arrive current first; ended ones sit under a divider once something precedes them.
   const firstEnded = groups.findIndex(group => activityTime(group.calendar, today) === "已結束");
@@ -121,7 +129,7 @@ function AdminEventList({ candidates, withdrawn, readFailed, queue, today }: { c
       const live = group.editions.find(item => standings.get(item.id) === "live");
       const shown = group.editions.filter(item => standings.get(item.id) !== "earlier");
       const earlier = group.editions.filter(item => standings.get(item.id) === "earlier");
-      const edition = (item: OrganizerEventSummary) => <EditionItem key={item.id} item={item} groupName={group.name} standing={standings.get(item.id)!} />;
+      const edition = (item: OrganizerEventSummary) => <EditionItem key={item.id} item={item} groupName={group.name} standing={standings.get(item.id)!} onDraftDeleted={onDraftDeleted} />;
       return <Fragment key={group.id}>{index === firstEnded && index > 0 && <p className={ui.groupDivider}>已結束</p>}<article className={`${styles.card} ${ui.eventRow}`} aria-label={group.name}>
       <header><h3>{group.name}</h3><p>{group.calendar.label}{activityTime(group.calendar, today) !== group.calendar.label && ` · ${activityTime(group.calendar, today)}`}</p>{group.published?.venue && <p>{group.published.venue}</p>}</header>
       <div className={ui.eventVersions}>
@@ -148,7 +156,7 @@ function AdminEventList({ candidates, withdrawn, readFailed, queue, today }: { c
 
 const STANDING_LABEL: Partial<Record<EditionStanding, string>> = { live: "公開中", earlier: "舊版" };
 
-function EditionItem({ item, groupName, standing }: { item: OrganizerEventSummary; groupName: string; standing: EditionStanding }) {
+function EditionItem({ item, groupName, standing, onDraftDeleted }: { item: OrganizerEventSummary; groupName: string; standing: EditionStanding; onDraftDeleted: (id: string) => void }) {
   const label = item.edition ? `第 ${item.edition} 版` : "版次未提供";
   // Abandoned keeps its own words; superseded published editions read as 舊版.
   const status = (item.status === "abandoned" ? undefined : STANDING_LABEL[standing]) ?? STATUS_LABEL[item.status];
@@ -157,6 +165,7 @@ function EditionItem({ item, groupName, standing }: { item: OrganizerEventSummar
     {item.tentativeName !== groupName && <span>{item.tentativeName}</span>}
     {standing !== "earlier" && <span>{candidateCalendar(item).label}</span>}
     <div className={ui.detailActions}>{standing === "failed" ? <><a href={candidateHref(item.id, true)}>查看處理方式</a><a href={candidateHref(item.id)}>開啟工作區</a></>
-      : <><a href={candidateHref(item.id)}>開啟工作區</a>{standing !== "earlier" && <a href={candidateHref(item.id, true)}>審核與發布</a>}</>}</div>
+      : <><a href={candidateHref(item.id)}>開啟工作區</a>{standing !== "earlier" && <a href={candidateHref(item.id, true)}>審核與發布</a>}</>}
+      {(item.status === "draft" || item.status === "changes_requested") && <DeleteDraftButton item={item} onDeleted={onDraftDeleted} />}</div>
   </li>;
 }
