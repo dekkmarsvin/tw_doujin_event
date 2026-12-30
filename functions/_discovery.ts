@@ -9,34 +9,32 @@ type Assets = { circlePageAssets: string; pageAssets: string };
 
 /**
  * Event and circle pages, built from the published data on request (#546).
- * Each version is built once per isolate: a publication changes the version,
- * so the next request builds the new pages.
+ * An isolate reuses a version's finished pages: a publication changes the
+ * version, so the next request builds the new pages. Work in progress is not
+ * shared, since it never settles once the request that started it is cancelled.
  */
-const pagesCache = new Map<string, Promise<Map<string, string>>>();
-let assetsCache: Promise<Assets> | null = null;
+const pagesCache = new Map<string, Map<string, string>>();
+let assetsCache: Assets | null = null;
 
-function discoveryAssets(env: Pick<PortalEnv, "ASSETS">, request: Request): Promise<Assets> {
-  assetsCache ??= (async () => {
-    const response = await env.ASSETS.fetch(new Request(new URL("/discovery-assets.json", request.url)));
-    if (!response.ok) throw new Error(`Discovery asset tags unavailable (${response.status}).`);
-    return await response.json() as Assets;
-  })().catch((error: unknown) => { assetsCache = null; throw error; });
-  return assetsCache;
+async function discoveryAssets(env: Pick<PortalEnv, "ASSETS">, request: Request): Promise<Assets> {
+  if (assetsCache) return assetsCache;
+  const response = await env.ASSETS.fetch(new Request(new URL("/discovery-assets.json", request.url)));
+  if (!response.ok) throw new Error(`Discovery asset tags unavailable (${response.status}).`);
+  const assets = await response.json() as Assets;
+  assetsCache = assets;
+  return assets;
 }
 
-function eventPages(env: Pick<PortalEnv, "ASSETS" | "EVENT_DATA">, request: Request, entry: EventIndexEntry) {
+async function eventPages(env: Pick<PortalEnv, "ASSETS" | "EVENT_DATA">, request: Request, entry: EventIndexEntry) {
   const key = `${entry.eventId}@${entry.version}`;
-  let pending = pagesCache.get(key);
-  if (!pending) {
-    pending = (async () => {
-      const [catalog, assets] = await Promise.all([readEntryJson(env, entry, "circles.json"), discoveryAssets(env, request)]);
-      if (!isCircleCatalogPayload(catalog)) throw new Error(`Published ${entry.eventId} catalog is invalid.`);
-      return discoveryPages(parseEventDefinition(entry.definition, entry.references), catalog, assets);
-    })().catch((error: unknown) => { pagesCache.delete(key); throw error; });
-    for (const stale of pagesCache.keys()) if (stale.startsWith(`${entry.eventId}@`)) pagesCache.delete(stale);
-    pagesCache.set(key, pending);
-  }
-  return pending;
+  const cached = pagesCache.get(key);
+  if (cached) return cached;
+  const [catalog, assets] = await Promise.all([readEntryJson(env, entry, "circles.json"), discoveryAssets(env, request)]);
+  if (!isCircleCatalogPayload(catalog)) throw new Error(`Published ${entry.eventId} catalog is invalid.`);
+  const pages = discoveryPages(parseEventDefinition(entry.definition, entry.references), catalog, assets);
+  for (const stale of pagesCache.keys()) if (stale.startsWith(`${entry.eventId}@`)) pagesCache.delete(stale);
+  pagesCache.set(key, pages);
+  return pages;
 }
 
 async function notFound(env: Pick<PortalEnv, "ASSETS">, request: Request) {

@@ -98,29 +98,26 @@ function differentJson(left: string, right: string) {
 
 export function createIdentityRepository(database: D1Database, options: { bootstrapAdmins?: string[]; initializeSiteSettings?: boolean } = {}) {
   const notify = createAccountNotificationWriter(database);
-  let tablesReady: Promise<void> | null = null;
+  let tablesReady = false;
 
   /** Control-plane initialization is separate from the public read path.
    * Admin recovery and notification defaults depend on current configuration
    * and recipients, so they must not be skipped by a durable schema version.
+   *
+   * Remember only that it finished, never the work in progress: when a reader
+   * leaves, Workers drops their request's work, and a shared promise would then
+   * fail every later request. Each step skips what is there, so repeating is safe.
    */
   async function ensureTables() {
-    if (!tablesReady) {
-      tablesReady = seedOrganizerVenueCatalog(database)
-        .then(() => seedAdmins())
-        .then(async () => {
-          if (options.initializeSiteSettings !== false) await seedSiteSettings(database, {
-            organizerApplicationMode: "closed", organizerAllowedEmails: [], accountNotificationsEnabled: false,
-            accountNotificationsSince: null, adminReviewNotificationsEnabled: false, publicationEnabled: false,
-            contactUrl: "", claimReviewNotice: "", updatedAt: Date.now(), updatedBy: "migration",
-          });
-        })
-        .catch((error: unknown) => {
-          tablesReady = null;
-          throw error;
-        });
-    }
-    return tablesReady;
+    if (tablesReady) return;
+    await seedOrganizerVenueCatalog(database);
+    await seedAdmins();
+    if (options.initializeSiteSettings !== false) await seedSiteSettings(database, {
+      organizerApplicationMode: "closed", organizerAllowedEmails: [], accountNotificationsEnabled: false,
+      accountNotificationsSince: null, adminReviewNotificationsEnabled: false, publicationEnabled: false,
+      contactUrl: "", claimReviewNotice: "", updatedAt: Date.now(), updatedBy: "migration",
+    });
+    tablesReady = true;
   }
 
   /**

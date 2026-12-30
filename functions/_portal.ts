@@ -28,8 +28,10 @@ import { createR2AmendmentBaselineLoader, publishApprovedSnapshot, setEventWithd
  * The reviewed snapshot, parsed once per isolate. Preview needs the whole
  * payload to run the reader's projection; search and claims only need a compact
  * index, which is derived from the same parse rather than a second fetch.
+ * Only finished parses are kept: a promise shared between requests never
+ * settles once the request that started it is cancelled.
  */
-const catalogCache = new Map<string, Promise<{ payload: CircleCatalogPayload; event: EventDefinition; index: Map<string, CircleLookup> }>>();
+const catalogCache = new Map<string, { payload: CircleCatalogPayload; event: EventDefinition; index: Map<string, CircleLookup> }>();
 
 async function catalog(env: PortalEnv, _request: Request, eventId: string) {
   // Keyed by version: a publication changes the version, so the next request
@@ -40,31 +42,26 @@ async function catalog(env: PortalEnv, _request: Request, eventId: string) {
   const cached = catalogCache.get(key);
   if (cached) return cached;
 
-  const pending = (async () => {
-    const [value, eventValue, referencesValue] = await Promise.all([
-      readEntryJson(env, entry, "circles.json"),
-      readEntryJson(env, entry, "event.json"),
-      readEntryJson(env, entry, "reference-records.json"),
-    ]);
-    if (!isCircleCatalogPayload(value) || value.eventId !== eventId) throw new Error(`活動 ${eventId} 的靜態社團資料格式或 identity 無效。`);
-    const event = parseEventDefinition(eventValue, referencesValue);
-    if (event.id !== eventId) throw new Error(`活動 ${eventId} 的定義 identity 無效。`);
-    const payload: CircleCatalogPayload = value;
-    const index = new Map(payload.circles.map((circle) => [circle.id, {
-      id: circle.id,
-      name: circle.name,
-      nameKey: normalizeCircleName(circle.name),
-      sourceRow: null,
-    } satisfies CircleLookup]));
-    return { payload, event, index };
-  })().catch((error: unknown) => {
-    catalogCache.delete(key);
-    throw error;
-  });
+  const [value, eventValue, referencesValue] = await Promise.all([
+    readEntryJson(env, entry, "circles.json"),
+    readEntryJson(env, entry, "event.json"),
+    readEntryJson(env, entry, "reference-records.json"),
+  ]);
+  if (!isCircleCatalogPayload(value) || value.eventId !== eventId) throw new Error(`活動 ${eventId} 的靜態社團資料格式或 identity 無效。`);
+  const event = parseEventDefinition(eventValue, referencesValue);
+  if (event.id !== eventId) throw new Error(`活動 ${eventId} 的定義 identity 無效。`);
+  const payload: CircleCatalogPayload = value;
+  const index = new Map(payload.circles.map((circle) => [circle.id, {
+    id: circle.id,
+    name: circle.name,
+    nameKey: normalizeCircleName(circle.name),
+    sourceRow: null,
+  } satisfies CircleLookup]));
+  const parsed = { payload, event, index };
 
   for (const stale of catalogCache.keys()) if (stale.startsWith(`${eventId}@`)) catalogCache.delete(stale);
-  catalogCache.set(key, pending);
-  return pending;
+  catalogCache.set(key, parsed);
+  return parsed;
 }
 
 async function catalogIndex(env: PortalEnv, request: Request, eventId: string) {
@@ -146,8 +143,8 @@ function bootstrapAdmins(env: PortalEnv) {
     .filter(Boolean);
 }
 
-/** One repository per isolate: coalesce readiness checks and control-plane
- * bootstrap. The durable runtime version also avoids repeated DDL in a fresh
+/** One repository per isolate: remember that readiness checks and control-plane
+ * bootstrap finished. The durable runtime version also avoids repeated DDL in a fresh
  * isolate; public overlays never bootstrap admins or notification preferences.
  */
 const repositories = new WeakMap<D1Database, IdentityRepository>();
