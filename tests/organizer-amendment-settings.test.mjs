@@ -74,6 +74,18 @@ test("event times can be added, removed, and are held to the draft's rules", () 
   assert.throws(() => normalizeAmendmentSettings(baseline, { schedule: [{ label: "社團入場", start: "10:30", end: "09:30" }] }), /晚於/);
 });
 
+test("a mistyped official address can be corrected, and only to another HTTPS address", () => {
+  const officialSourceUrl = "https://organizer.example/event-fixed";
+  assert.deepEqual(normalizeAmendmentSettings(baseline, { officialSourceUrl: ` ${officialSourceUrl} ` }), { officialSourceUrl });
+  assert.equal(normalizeAmendmentSettings(baseline, { officialSourceUrl: "HTTPS://Organizer.Example/event" }), null, "the same address written differently is no change");
+  const corrected = applyAmendmentSettings(baseline, { officialSourceUrl });
+  assert.deepEqual(corrected.officialSource, { label: "主辦名單", url: officialSourceUrl });
+  assert.deepEqual({ ...corrected, officialSource: null }, { ...baseline, officialSource: null });
+  assert.deepEqual(amendmentSettingsImpact(baseline, { officialSourceUrl }), [
+    { field: "officialSourceUrl", before: "https://organizer.example/event", after: officialSourceUrl }]);
+  for (const refused of ["", "http://organizer.example/event", "organizer.example/event", null]) rejects({ officialSourceUrl: refused }, /官方公告網址/);
+});
+
 test("impact names each field with its before and after values", () => {
   const settings = normalizeAmendmentSettings(baseline, { name: "新名稱", aliases: ["TA", "測試"], days: [{ id: "2", date: "2026-11-15" }] });
   assert.deepEqual(amendmentSettingsImpact(baseline, settings), [

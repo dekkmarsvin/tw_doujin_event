@@ -20,6 +20,8 @@ export type OrganizerAmendmentSettings = {
   schedule?: EventScheduleItem[];
   /** A new picture, or null to remove the published one (#396). */
   image?: EventImage | null;
+  /** The official announcement's address; its name stays as published. */
+  officialSourceUrl?: string;
 };
 
 export type OrganizerAmendmentSettingsImpact =
@@ -27,16 +29,19 @@ export type OrganizerAmendmentSettingsImpact =
   | { field: "aliases"; before: string[]; after: string[] }
   | { field: "day"; dayId: string; label: string; before: string; after: string }
   | { field: "schedule"; before: EventScheduleItem[]; after: EventScheduleItem[] }
-  | { field: "image"; before: EventImage | null; after: EventImage | null };
+  | { field: "image"; before: EventImage | null; after: EventImage | null }
+  | { field: "officialSourceUrl"; before: string; after: string };
 
 /** `status` is the HTTP answer: a declaration the rules refuse is 422, one too large to store is 413. */
 export class AmendmentSettingsError extends Error {
   constructor(message: string, readonly status: 413 | 422 = 422) { super(message); }
 }
 
-const SETTING_KEYS = ["name", "aliases", "days", "schedule", "image"];
+const SETTING_KEYS = ["name", "aliases", "days", "schedule", "image", "officialSourceUrl"];
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 const text = (value: string) => value.normalize("NFKC").trim();
+/** An address in the form publication writes it, or null when it is not one. */
+const publishedUrl = (value: string) => { try { return new URL(value).href; } catch { return null; } };
 
 /** The draft the correction publishes: the baseline with the declaration applied. */
 export function applyAmendmentSettings(baseline: OrganizerEventDraft, settings: OrganizerAmendmentSettings | null): OrganizerEventDraft {
@@ -53,7 +58,7 @@ export function applyAmendmentSettings(baseline: OrganizerEventDraft, settings: 
     ...(image ? { image } : {}),
     days: baseline.event.days.map((day) => dates.has(day.id) ? { ...day, date: dates.get(day.id)! } : day),
     ...(settings.schedule !== undefined ? { schedule: settings.schedule } : {}),
-  } });
+  }, ...(settings.officialSourceUrl !== undefined ? { officialSource: { ...baseline.officialSource, url: settings.officialSourceUrl } } : {}) });
   if (!draft) throw new AmendmentSettingsError("活動設定宣告無效。");
   return draft;
 }
@@ -63,7 +68,7 @@ export function applyAmendmentSettings(baseline: OrganizerEventDraft, settings: 
 export function normalizeAmendmentSettings(baseline: OrganizerEventDraft, input: unknown): OrganizerAmendmentSettings | null {
   if (input === undefined || input === null) return null;
   if (!record(input) || Object.keys(input).some((key) => !SETTING_KEYS.includes(key))) {
-    throw new AmendmentSettingsError("只能更正活動名稱、活動別稱、活動日的日期、活動時間與活動圖片。");
+    throw new AmendmentSettingsError("只能更正活動名稱、活動別稱、活動日的日期、活動時間、活動圖片與官方公告網址。");
   }
   let name: string | undefined;
   if (input.name !== undefined) {
@@ -109,12 +114,19 @@ export function normalizeAmendmentSettings(baseline: OrganizerEventDraft, input:
     if (input.image !== null && !next) throw new AmendmentSettingsError("活動圖片資料無效，請重新上傳。");
     if (!sameEventImage(next, baseline.event.image)) image = next;
   }
+  let officialSourceUrl: string | undefined;
+  if (input.officialSourceUrl !== undefined) {
+    const next = typeof input.officialSourceUrl === "string" ? publishedUrl(text(input.officialSourceUrl)) : null;
+    if (!next) throw new AmendmentSettingsError("請填寫完整的官方公告網址，以 https:// 開頭。");
+    if (next !== publishedUrl(baseline.officialSource.url ?? "")) officialSourceUrl = next;
+  }
   const settings: OrganizerAmendmentSettings = {
     ...(name !== undefined ? { name } : {}),
     ...(aliases !== undefined ? { aliases } : {}),
     ...(days !== undefined ? { days } : {}),
     ...(schedule !== undefined ? { schedule } : {}),
     ...(image !== undefined ? { image } : {}),
+    ...(officialSourceUrl !== undefined ? { officialSourceUrl } : {}),
   };
   if (Object.keys(settings).length === 0) return null;
   // The same checks a first publication passes, so a corrected date or alias
@@ -139,6 +151,7 @@ export function amendmentSettingsImpact(baseline: OrganizerEventDraft, settings:
   }
   if (settings.schedule !== undefined) impact.push({ field: "schedule", before: baseline.event.schedule ?? [], after: settings.schedule });
   if (settings.image !== undefined) impact.push({ field: "image", before: baseline.event.image ?? null, after: settings.image });
+  if (settings.officialSourceUrl !== undefined) impact.push({ field: "officialSourceUrl", before: baseline.officialSource.url ?? "", after: settings.officialSourceUrl });
   return impact;
 }
 

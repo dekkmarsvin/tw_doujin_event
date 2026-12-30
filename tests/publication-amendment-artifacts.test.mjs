@@ -78,6 +78,8 @@ test("settings outside their stored form fail closed", async () => {
     [(s) => { s.amendment.settings = { name: "測試活動" }; }, "snapshot_mismatch"],
     [(s) => { s.amendment.settings = { name: " 測試活動 改名" }; }, "snapshot_mismatch"],
     [(s) => { s.amendment.settings = { mapTemplate: "OTHER" }; }, "artifact_invalid"],
+    [(s) => { s.amendment.settings = { officialSourceUrl: "http://organizer.example/event" }; }, "artifact_invalid"],
+    [(s) => { s.draft.officialSource.url = "https://organizer.example/undeclared"; }, "snapshot_mismatch"],
     [(s) => { s.amendment.settings = { days: [{ id: "9", date: "2026-11-14" }] }; }, "artifact_invalid"],
     [(s) => { s.draft.event.name = "測試活動 改名"; }, "snapshot_mismatch"],
   ]) {

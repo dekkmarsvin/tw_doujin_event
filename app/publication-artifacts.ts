@@ -124,6 +124,9 @@ function amendedBaselineEvent(event: OrganizerAmendmentBaseline["event"], settin
   }
   if (settings.image === null) delete next.image;
   else if (settings.image) next.image = publishedEventImage(settings.image);
+  // One address serves the event and every day's booth list, as snapshotEvent writes it.
+  const url = settings.officialSourceUrl;
+  if (url) next.officialData = { ...event.officialData, eventUrl: url, boothListUrls: Object.fromEntries(days.map((day) => [day.id, url])) };
   return aliases.length > 0 ? { ...next, aliases } : next;
 }
 
@@ -216,8 +219,11 @@ export async function buildApprovedPublicationArtifacts(source: ApprovedArtifact
     );
     if (amendment) {
       const plan = planOrganizerAmendment({ ...amendment.baseline, changes: amendment.changes, today: () => snapshot.contentUpdatedAt.slice(0, 10) });
+      // The plan is the roster at the baseline's address; a declared new address is the only other difference allowed.
+      const planned = amendment.settings?.officialSourceUrl
+        ? { ...plan.official, days: plan.official.days.map((day: PublicationArtifacts["official"]["days"][number]) => ({ ...day, url: officialUrl })) } : plan.official;
       if (snapshot.import.rows.some((row) => row.stableKey !== null || row.identityGroup !== null)
-        || !sameJson(official, plan.official)) fail("修正名單與已核准宣告不符，不能從缺列推論退出。", "snapshot_mismatch");
+        || !sameJson(official, planned)) fail("修正名單與已核准宣告不符，不能從缺列推論退出。", "snapshot_mismatch");
       // Published grouping describes the resulting ownership. Declarations
       // remain in the approval and are applied once when preparing main's
       // ledger; the normal Reader staging check must not replay them.
