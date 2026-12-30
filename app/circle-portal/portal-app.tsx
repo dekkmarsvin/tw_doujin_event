@@ -31,6 +31,7 @@ import { adminLoginDestination } from "../notification-navigation";
 import { ContactLink } from "../workspace-nav";
 import { SignInFinePrint, SignInScreen } from "../portal-sign-in";
 import { CirclePageShare } from "./circle-page-share";
+import { circleBooths } from "../seo";
 import { selectedCircleShareImage } from "../circle-share-image";
 import { CatalogImagesField } from "./catalog-images-field";
 import { pointTo } from "./point-to";
@@ -403,8 +404,8 @@ export default function CirclePortalApp() {
               <ClaimList claims={claims} session={session} onChanged={refreshClaims} />
               <div className={styles.claimColumn}>
                 {targetCircleId
-                  ? <ClaimDestination circleId={targetCircleId} claims={claims} ready={claimsLoadedFor === event.id} failed={claimsFailedFor === event.id} canSwitchEvent={selectable.length > 1} onChanged={refreshClaims} />
-                  : <ClaimForm canSwitchEvent={selectable.length > 1} firstClaim={claimsLoadedFor === event.id && claims.length === 0} onCreated={refreshClaims} />}
+                  ? <ClaimDestination event={event} circleId={targetCircleId} claims={claims} ready={claimsLoadedFor === event.id} failed={claimsFailedFor === event.id} canSwitchEvent={selectable.length > 1} onChanged={refreshClaims} />
+                  : <ClaimForm event={event} canSwitchEvent={selectable.length > 1} firstClaim={claimsLoadedFor === event.id && claims.length === 0} onCreated={refreshClaims} />}
               </div>
             </div>
             {/* Keyed on the status too: an approval turns the draft into the
@@ -557,8 +558,8 @@ function useCircleSearch(query: string) {
   return active ? result : null;
 }
 
-function ClaimDestination({ circleId, claims, ready, failed, canSwitchEvent, onChanged }: {
-  circleId: string; claims: ClaimSummary[]; ready: boolean; failed: boolean; canSwitchEvent: boolean; onChanged: () => void;
+function ClaimDestination({ event, circleId, claims, ready, failed, canSwitchEvent, onChanged }: {
+  event: EventDefinition; circleId: string; claims: ClaimSummary[]; ready: boolean; failed: boolean; canSwitchEvent: boolean; onChanged: () => void;
 }) {
   const t = usePortalText();
   const { locale } = useLocale();
@@ -581,7 +582,7 @@ function ClaimDestination({ circleId, claims, ready, failed, canSwitchEvent, onC
   if (result.error) return <section className={styles.card}><p className={styles.error} role="status">{portalNotice(result.error, locale)}</p><button type="button" onClick={() => { setResult(null); setAttempt((value) => value + 1); }}>{t("重新讀取")}</button></section>;
   // Same words as the refusal `createClaim` would give after the form was filled in.
   if (result.circle?.claimed) return <section className={styles.card}><h2>{result.circle.name}</h2><p>{t("此社團已有通過的認領。若這是你的社團，請聯絡管理者。")}</p></section>;
-  return <>{!result.circle && <p className={styles.notice}>{t("在這個活動找不到指定社團，請重新搜尋。")}</p>}<ClaimForm key={result.circle?.id ?? "search"} initialCircle={result.circle} canSwitchEvent={canSwitchEvent} firstClaim={claims.length === 0} onCreated={onChanged} /></>;
+  return <>{!result.circle && <p className={styles.notice}>{t("在這個活動找不到指定社團，請重新搜尋。")}</p>}<ClaimForm event={event} key={result.circle?.id ?? "search"} initialCircle={result.circle} canSwitchEvent={canSwitchEvent} firstClaim={claims.length === 0} onCreated={onChanged} /></>;
 }
 
 /**
@@ -602,7 +603,8 @@ function FirstClaimSteps() {
   </ol>;
 }
 
-function ClaimForm({ onCreated, canSwitchEvent, initialCircle = null, firstClaim = false }: {
+function ClaimForm({ event: activeEvent, onCreated, canSwitchEvent, initialCircle = null, firstClaim = false }: {
+  event: EventDefinition;
   onCreated: () => void;
   /** Whether the header offers another event to look for the circle in. */
   canSwitchEvent: boolean;
@@ -618,6 +620,8 @@ function ClaimForm({ onCreated, canSwitchEvent, initialCircle = null, firstClaim
   const [status, setStatus] = useState<Status>(IDLE);
 
   const search = useCircleSearch(selected ? "" : query);
+  const boothsOf = (match: CircleMatch) => circleBooths(activeEvent, match.placements, locale)?.summary;
+  const selectedBooths = selected && boothsOf(selected);
 
   return <section className={styles.card}>
     <h2>{t("認領社團")}</h2>
@@ -628,7 +632,7 @@ function ClaimForm({ onCreated, canSwitchEvent, initialCircle = null, firstClaim
     <input id="portal-search" value={query} onChange={(event) => { setQuery(event.target.value); setSelected(null); }} placeholder={t("輸入至少 2 個字")} />
     {search && search.circles.length > 0 && <ul className={styles.matchList}>
       {search.circles.map((match) => <li key={match.id}>
-        <button type="button" onClick={() => { setSelected(match); setQuery(match.name); }}><b>{match.name}</b></button>
+        <button type="button" onClick={() => { setSelected(match); setQuery(match.name); }}><b>{match.name}</b><small>{boothsOf(match)}</small></button>
       </li>)}
     </ul>}
     {/* Only for the words on screen: an older answer says nothing about them. */}
@@ -637,6 +641,7 @@ function ClaimForm({ onCreated, canSwitchEvent, initialCircle = null, firstClaim
         : t(canSwitchEvent ? "在這場活動找不到「{name}」。如果是別場活動，請在上方切換。" : "在這場活動找不到「{name}」。", { name: query.trim() })}
     </p>}
 
+    {selectedBooths && <p>{t("攤位：{booths}", { booths: selectedBooths })}</p>}
     {selected && <form className={styles.claimForm} onSubmit={(event) => {
       event.preventDefault();
       setStatus({ kind: "busy", message: "送出中…" });
@@ -686,12 +691,13 @@ function deletionSummary(fields: CircleOverrideFields, t: ReturnType<typeof useP
  * panel, so it shows that density; the full one opens the way a reader opens
  * it.
  */
-function PublicationPreview({ records, compact = false }: { records: CircleViewRecord[]; compact?: boolean }) {
+export function PublicationPreview({ event, records, compact = false }: { event: EventDefinition; records: CircleViewRecord[]; compact?: boolean }) {
   const t = usePortalText();
+  const { locale } = useLocale();
   if (records.length === 0) return <p>{t("這個社團目前沒有配置攤位，公開頁面不會顯示。")}</p>;
   const record = records[0];
   return <>
-    {records.length > 1 && <p>{t("此社團有 {count} 天配置；以下預覽 DAY {day} {booth}，其他天的內容相同。", { count: records.length, day: record.day, booth: record.code })}</p>}
+    {records.length > 1 && <p>{t("攤位：{booths}。以下預覽 DAY {day} {booth}，其他攤位的內容相同。", { booths: circleBooths(event, records.map((item) => item.placement), locale)?.summary ?? "", day: record.day, booth: record.code })}</p>}
     <div className={styles.previewFrame} aria-label={t("刊登預覽")}>
       <CircleDetails
         record={record}
@@ -1387,7 +1393,7 @@ function CircleEditor({ event, claim }: { event: EventDefinition; claim: ClaimSu
               <div><h3 id={`review-title-${claim.circleId}`}>{t("儲存前確認")}</h3></div>
               <button type="button" className={styles.backButton} onClick={closeReview}>{t("返回修改")}</button>
             </div>
-            <PublicationPreview records={serverPreview} />
+            <PublicationPreview event={event} records={serverPreview} />
             <h4>{t("這次填寫的欄位")}</h4>
             <ReviewSummary fields={reviewedFields} />
             <div ref={reviewActions} className={styles.reviewActions}>
@@ -1433,7 +1439,7 @@ function CircleEditor({ event, claim }: { event: EventDefinition; claim: ClaimSu
                   needs no ref of its own. */}
               {livePreview?.length ? <button type="button" className={styles.inlineButton} onClick={() => setExpanded(true)}>{t("開啟完整詳細資訊")}</button> : null}
             </div>
-            {livePreview ? <PublicationPreview records={livePreview} compact /> : <p>{t("正在準備預覽…")}</p>}
+            {livePreview ? <PublicationPreview event={event} records={livePreview} compact /> : <p>{t("正在準備預覽…")}</p>}
           </div>}
       </aside>
 
@@ -1449,7 +1455,7 @@ function CircleEditor({ event, claim }: { event: EventDefinition; claim: ClaimSu
             <h3>{t("完整詳細資訊")}</h3>
             <button type="button" className={styles.backButton} onClick={() => setExpanded(false)}>{t("關閉")}</button>
           </div>
-          <PublicationPreview records={livePreview} />
+          <PublicationPreview event={event} records={livePreview} />
         </div>
       </div> : null}
     </div>

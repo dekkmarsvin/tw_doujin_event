@@ -10,6 +10,8 @@ import { base, start } from "./support/journey.mjs";
 const journey = await start("portal-claim-form");
 const BEFORE_EVENTS = Date.parse("2026-08-20T00:00:00Z");
 const AFTER_SAMPLE = Date.parse("2026-09-10T00:00:00Z");
+// Two booths on one day: a circle has to see both to know it is theirs.
+const PLACEMENTS = ["S01", "S03"].map((boothCode) => ({ day: 1, boothCode, status: "active" }));
 const PAGE_URL = "https://www.plurk.com/northwind";
 
 async function open({ now = BEFORE_EVENTS, event = "sample", locale = "zh-Hant", searchStatus = 200 } = {}) {
@@ -26,7 +28,7 @@ async function open({ now = BEFORE_EVENTS, event = "sample", locale = "zh-Hant",
       else if (url.pathname === "/api/circle/search") {
         status = searchStatus;
         const found = "北風畫室".includes(url.searchParams.get("q") ?? "") && scope === "sample";
-        body = status === 200 ? { circles: found ? [{ id: "c-900001", name: "北風畫室" }] : [] } : { error: "社團資料暫時無法讀取。" };
+        body = status === 200 ? { circles: found ? [{ id: "c-900001", name: "北風畫室", placements: PLACEMENTS }] : [] } : { error: "社團資料暫時無法讀取。" };
       } else if (url.pathname === "/api/claims" && route.request().method() === "POST") {
         claims.push(route.request().postDataJSON());
         status = 201;
@@ -63,7 +65,8 @@ try {
     await page.locator("#portal-event").selectOption("sample");
     await page.locator("#portal-search").fill("北風");
     await page.clock.runFor(300);
-    await page.getByRole("button", { name: "北風畫室", exact: true }).waitFor();
+    await page.getByRole("button", { name: /^北風畫室.*S01.*S03/ }).waitFor();
+    await journey.capture(page, "claim-search-booths");
     assert.equal(await page.getByText(/找不到「/).count(), 0);
     await page.close();
   }
@@ -93,7 +96,8 @@ try {
     const { page, claims } = await open({ locale });
     await page.locator("#portal-search").fill("北風");
     await page.clock.runFor(300);
-    await page.getByRole("button", { name: "北風畫室", exact: true }).click();
+    await page.getByRole("button", { name: /^北風畫室.*S01.*S03/ }).click();
+    await page.getByText(/^(攤位：|Booths: |スペース：).*S01.*S03$/).waitFor();
     const field = page.getByRole("textbox", { name: text.field, exact: true });
     await field.waitFor();
     assert.equal(await page.locator("#portal-note").count(), 0);

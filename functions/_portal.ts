@@ -56,7 +56,9 @@ async function catalog(env: PortalEnv, _request: Request, eventId: string) {
     name: circle.name,
     nameKey: normalizeCircleName(circle.name),
     sourceRow: null,
-  } satisfies CircleLookup]));
+    placements: [],
+  } as CircleLookup]));
+  for (const { circleId, day, boothCode, status } of payload.placements) index.get(circleId)?.placements.push({ day, boothCode, status });
   const parsed = { payload, event, index };
 
   for (const stale of catalogCache.keys()) if (stale.startsWith(`${eventId}@`)) catalogCache.delete(stale);

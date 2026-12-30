@@ -96,6 +96,7 @@ export function createCircle({ repository, lookupCircle, searchCircles, projectC
       circles: matches.map((circle) => ({
         id: circle.id,
         name: circle.name,
+        placements: circle.placements,
         ...(claimed === null ? {} : { claimed }),
       })),
     });
