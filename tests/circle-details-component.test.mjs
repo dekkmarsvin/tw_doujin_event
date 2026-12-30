@@ -211,5 +211,5 @@ test("the shared circle details follow the interface language and leave the circ
 test("the circle's preview lists every booth, two on the same day included", () => {
   const at = (boothCode) => ({ ...record, code: boothCode, recordId: boothCode, placement: { ...record.placement, id: boothCode, boothCode } });
   const markup = renderToStaticMarkup(React.createElement(PublicationPreview, { event: getEventDefinition("sample"), records: [at("D39"), at("D40")] }));
-  assert.match(markup, /攤位：[^<]*D39、D40。以下預覽 DAY 1 D39，其他攤位的內容相同。/);
+  assert.match(markup, /以下內容會顯示在所有攤位：[^<]*D39、D40</);
 });
