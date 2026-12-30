@@ -1281,10 +1281,10 @@ function CircleEditor({ event, claim }: { event: EventDefinition; claim: ClaimSu
           />
           {thumbnail?.sourceUrl && linkUrlProblem(thumbnail.sourceUrl) && <p className={styles.error}>{t(linkUrlProblem(thumbnail.sourceUrl))}</p>}
 
-          <label htmlFor={`thumb-provider-${claim.circleId}`}>{t("來源標示（選填，例如轉載或委託繪師）")}</label>
+          <label htmlFor={`thumb-provider-${claim.circleId}`}>{t("圖片署名（選填）")}</label>
           <input
             id={`thumb-provider-${claim.circleId}`} value={thumbnail?.provider ?? ""} maxLength={OVERRIDE_LIMITS.listItemLength}
-            placeholder={t("例如：Pixiv")} onChange={(event) => editThumbnail({ provider: event.target.value })}
+            placeholder={t("例如：繪師的名字")} onChange={(event) => editThumbnail({ provider: event.target.value })}
           />
         </div>
       </div>

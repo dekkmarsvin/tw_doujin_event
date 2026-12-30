@@ -129,9 +129,9 @@ test("the picture is the only thing the upload asks for", async () => {
   // checked when filled: a stated source that is not a URL helps nobody.
   assert.doesNotMatch(app, /請先填寫下面的「圖片出處頁面」/);
   assert.doesNotMatch(app, /代表圖需要填寫出處頁面/);
-  assert.doesNotMatch(app, /代表圖需要填寫來源標示/);
+  assert.doesNotMatch(app, /代表圖需要填寫圖片署名/);
   assert.match(app, /圖片出處頁面（選填）/);
-  assert.match(app, /來源標示（選填/);
+  assert.match(app, /圖片署名（選填/);
   assert.match(app, /JPEG、PNG、WebP，最大 5 MB/);
   assert.match(app, /thumbnail\?\.sourceUrl\?\.trim\(\) && linkUrlProblem\(thumbnail\.sourceUrl\)/);
 });

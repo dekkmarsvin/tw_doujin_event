@@ -294,7 +294,7 @@ Pull request 與不可變 preview deployment 位於 `*.tw-catalog.pages.dev`，�
 
 依 [ADR-0012](../adr/0012-first-party-sources-only.md) 退場工作簿縮圖索引後，**社團自填是縮圖的唯一來源**。
 
-**出處頁面與來源標示是選填**（[ADR-0053](../adr/0053-the-thumbnail-upload-asks-for-the-picture-only.md)）：上傳自己作品的社團就是出處，逼它指一個不存在的頁面只會換來湊數的網址。有填的出處仍必須是 https，來源標示仍受單項字數上限；空值的意思是「沒有另外標示」。沒有出處連結時，閱讀端的圖片來源列只顯示來源標示，兩者皆空則整列不出現（[ADR-0036](../adr/0036-provenance-labels-name-the-source-not-its-trust-level.md)）。
+**出處頁面與圖片署名是選填**（[ADR-0053](../adr/0053-the-thumbnail-upload-asks-for-the-picture-only.md)）：上傳自己作品的社團就是出處，逼它指一個不存在的頁面只會換來湊數的網址。有填的出處仍必須是 https，圖片署名仍受單項字數上限；空值的意思是「沒有另外標示」。沒有出處連結時，閱讀端的圖片來源列只顯示圖片署名，兩者皆空則整列不出現（[ADR-0036](../adr/0036-provenance-labels-name-the-source-not-its-trust-level.md)）。
 
 代表圖採**本站代管為主、外部網址為輔**的雙線。已驗證的社團可上傳 JPEG／PNG／WebP，單檔上限 5 MiB（[ADR-0053](../adr/0053-the-thumbnail-upload-asks-for-the-picture-only.md)），每個社團每個活動一張；伺服器驗證宣告 MIME 與檔案特徵，物件末段以內容 SHA-256 命名，不在 Worker 內重編碼。公開 URL 由 production `media.kotoban.top` 或 preview `media-preview.kotoban.top` 的 R2 custom domain 提供，帶一年 immutable 快取，**不經 Pages Function**。
 

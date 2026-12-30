@@ -58,7 +58,7 @@ export async function prepareHostedThumbnail(input: {
   const sourceUrl = (input.sourceUrl ?? "").trim();
   if (sourceUrl && !isHttpsUrl(sourceUrl)) throw new Error("圖片出處頁面若要填寫，必須是 https 網址。");
   const provider = (input.provider ?? "").normalize("NFKC").trim();
-  if (provider.length > 60) throw new Error("來源標示最多 60 字。");
+  if (provider.length > 60) throw new Error("圖片署名最多 60 字。");
 
   const value = await input.file.arrayBuffer();
   const format = detectHostedThumbnailFormat(new Uint8Array(value));
