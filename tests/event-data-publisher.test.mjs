@@ -265,6 +265,27 @@ test("a settings correction renames the published event and the next correction 
   assert.equal(entry().definition.eventEndsAt, "2026-11-14T23:59:59+08:00");
 });
 
+test("a corrected official address replaces the published one everywhere and later corrections keep it", async () => {
+  const fixture = await adoptedAmendmentFixture(runner);
+  const store = seeded();
+  await publishApprovedSnapshot(store, published(fixture), tick);
+  const load = createR2AmendmentBaselineLoader(store);
+  const officialData = () => store.read("index.json").events[0].definition.officialData;
+  const before = circlesOf(store);
+  const corrected = "https://organizer.example/event-fixed";
+  const expected = { adapter: "organizer-import/1", eventUrl: corrected, boothListUrls: { 1: corrected, 2: corrected } };
+
+  const first = amendmentSnapshot(await load({ ...fixture.source }), [], "amendment-source-url", { officialSourceUrl: corrected });
+  await publishApprovedSnapshot(store, first, tick);
+  assert.deepEqual(officialData(), expected);
+  assert.deepEqual(circlesOf(store).placements, before.placements, "no circle or booth moves");
+
+  const next = await load(publishedSource(first, "amendment-source-url-job"));
+  assert.equal(next.draft.officialSource.url, corrected);
+  await publishApprovedSnapshot(store, amendmentSnapshot(next, [{ kind: "withdrawn", sources: ["1:S02"] }], "amendment-after-source-url"), tick);
+  assert.deepEqual(officialData(), expected);
+});
+
 test("a correction starts from the grouping readers were published with, including a maintainer's cross-day merge", async () => {
   const fixture = await adoptedAmendmentFixture(runner);
   const store = seeded();

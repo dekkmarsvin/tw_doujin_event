@@ -160,6 +160,7 @@ export type OrganizerAmendmentDetail = {
       days: Array<{ id: string; label: string; dateLabel: string }>;
       schedule?: EventScheduleItem[];
       areas: Array<{ id: string; label?: string; name?: string }>;
+      officialData: { eventUrl: string };
     };
     official: { days: Array<{ day: string | number; booths: Array<{ codes: string[]; name: string; areaId?: string }> }> };
   };

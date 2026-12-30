@@ -167,9 +167,9 @@ planner 產出既有 `circle-identity-groups/2`，只套用本次 transitions；
 
 ### 活動設定更正宣告
 
-修正候選除了 `changes[]`，另可保存選填的 `settings`：`{ name?, aliases?, days?: [{ id, date }], schedule?: [{ label, start, end? }], image? }`（[ADR-0068](../adr/0068-published-event-settings-are-declared-amendments.md)、[ADR-0070](../adr/0070-event-images-are-published-by-approval-under-their-hash.md)）。`app/organizer-amendment-settings.ts` 的純函式負責正規化、套用與影響，兩種宣告分開保存、分開比對。
+修正候選除了 `changes[]`，另可保存選填的 `settings`：`{ name?, aliases?, days?: [{ id, date }], schedule?: [{ label, start, end? }], image?, officialSourceUrl? }`（[ADR-0068](../adr/0068-published-event-settings-are-declared-amendments.md)、[ADR-0070](../adr/0070-event-images-are-published-by-approval-under-their-hash.md)）。`app/organizer-amendment-settings.ts` 的純函式負責正規化、套用與影響，兩種宣告分開保存、分開比對。
 
-- **允許清單**：活動名稱、活動別稱、既有活動日的日期、活動時間、活動圖片。`image` 為新圖片即更換，`null` 即移除；新圖片沿用上方「活動圖片」的暫存與核准規則。其他鍵、新增或刪除活動日、重複的活動日代號，以及活動日除 `id`、`date` 以外的欄位，一律 422。
+- **允許清單**：活動名稱、活動別稱、既有活動日的日期、活動時間、活動圖片、官方公告網址。`officialSourceUrl` 必須是 HTTPS 網址，發布時同時取代活動頁與各活動日名單的來源網址；來源名稱、社團編號與既有的身分佐證不變。`image` 為新圖片即更換，`null` 即移除；新圖片沿用上方「活動圖片」的暫存與核准規則。其他鍵、新增或刪除活動日、重複的活動日代號，以及活動日除 `id`、`date` 以外的欄位，一律 422。
 - 從固定 baseline 草稿正規化：名稱與別稱去頭尾空白，空白別稱略去；與 baseline 相同的值不保存，全部相同時不保存任何設定（`settings_json` 為 NULL）。`aliases: []` 表示移除全部別稱，`schedule: []` 表示移除全部活動時間。套上宣告後的草稿必須通過建立活動時的同一套驗證，包括草稿儲存的 1 MiB 上限；超過上限回 413，其餘不合規則回 422。
 - **整份覆寫**：每次 `PUT` 的 `settings` 取代上一份，省略即沒有設定更正。
 - 修正候選的草稿維持等於 baseline 草稿，設定只存在宣告裡；Reader 預覽顯示套上宣告後的活動名稱與日期。
@@ -190,7 +190,7 @@ planner 產出既有 `circle-identity-groups/2`，只套用本次 transitions；
 - 已發布候選的成員或 Admin 可按「開始修正已發布活動」，核對成功後開啟獨立修正候選。活動列表及工作區標示「發布後修正」。
 - **名單修正只能表達四種變動，純分類變更不在其中。** 退出、換手、移動／重編號、新增——只有「移動」帶得動目的地的活動日、展區與代碼。所以「把展區重新歸類、攤位本身沒動」這種修正，在系統裡只能寫成逐攤的移動宣告，而讀者會因此在每一個攤位看到「已移動攤位」。發布時 `publication-artifacts` 還會比對 snapshot 的攤位清單與「baseline + 宣告」推出的結果，不一致就以 `snapshot_mismatch` 退件——因此直接改候選的匯入列也走不通。修正的 baseline 取自目前對外服務的目錄而非 D1，改舊候選同樣不影響未來的修正。遇到管線表達不了的資料更正時，預設是不動已發布資料、改為修正上游避免再發生；若確實必須更動已發布位元組，那是繞過「已發布內容來自已核准 snapshot」的治理例外，要明確記錄後才執行。
 - AMEND 的「名單修正」取代一般攤位匯入。表單明選變動類型、搜尋／勾選來源攤位，填接手或新增社團名稱，以及逐攤目的活動日、展區、代碼；選填 HTTPS 更正依據。來源每頁最多 50 個，跨頁／搜尋仍保留選取。
-- 修正面板的「活動設定」預填目前生效的活動名稱、別稱、各活動日日期與活動時間，可直接更正，與名單宣告一起儲存；「已儲存的活動設定更正」逐欄列出原本與修正後的值。
+- 修正面板的「活動設定」預填目前生效的活動名稱、官方公告網址、別稱、各活動日日期與活動時間，可直接更正，與名單宣告一起儲存；「已儲存的活動設定更正」逐欄列出原本與修正後的值。
 - 宣告可加入清單、修改或取消，再按「儲存修正並檢視影響」。影響區只顯示伺服器已保存版本；未保存時明確標示，切換活動／項目或離開頁面有未儲存提示。「開始修正」的基準核對回應較晚到達時，也檢查目前面板的未儲存輸入，不能直接切走其他候選。取消宣告只撤掉那筆修正，不推論名單缺列。409 保留輸入與舊影響，需明確捨棄後讀取新版本，不能直接重送覆蓋。
 - 活動設定只能經上述「活動設定」更正，場館設定為唯讀；地圖、檢查與 Reader 預覽沿用既有介面。自動發布未啟用時 detail 回 `publicationAvailable: false`：AMEND 的送審與所有核准按鈕停用，後端核准回 503 `publication_unavailable`，送審內容保留。
 

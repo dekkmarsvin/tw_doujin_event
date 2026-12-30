@@ -234,11 +234,15 @@ test("a correction publishes a new version, and restoring the earlier index roll
   const amendment = await ok(await api.call("POST", events("/amendments"), { cookie: owner, body: { expectedVersion: state.submittedVersion } }), 201);
   const path = (suffix) => `/api/organizer/events/${amendment.candidateId}${suffix}`;
   await ok(await api.call("PUT", path("/amendment"), { cookie: owner,
-    body: { expectedVersion: amendment.version, changes: [], settings: { name: "PF45 x RF14 更名" } } }));
+    body: { expectedVersion: amendment.version, changes: [], settings: { name: "PF45 x RF14 更名", officialSourceUrl: "https://organizer.example/pf45-fixed" } } }));
+  const preview = (await ok(await api.call("POST", path("/preview"), { cookie: owner, body: {} }))).preview;
+  assert.equal(preview.officialSource.url, "https://organizer.example/pf45-fixed");
   const submitted = await version(amendment.candidateId);
   await ok(await api.call("POST", path("/submit"), { cookie: owner, body: { expectedVersion: submitted } }));
   assert.equal((await ok(await review(amendment.candidateId, submitted))).status, "published");
-  assert.equal((await api.readerFile(EVENT_ID, "event.json")).name, "PF45 x RF14 更名");
+  const corrected = await api.readerFile(EVENT_ID, "event.json");
+  assert.equal(corrected.name, "PF45 x RF14 更名");
+  assert.equal(corrected.officialData.eventUrl, "https://organizer.example/pf45-fixed");
 
   // The runbook's rollback: copy the earlier index back whole.
   const earlier = await api.eventData.get(`history/index-${firstVersion}.json`);

@@ -772,7 +772,7 @@ export function createOrganizerContent(dependencies: PortalDependencies, auth: A
       issues,
       preview: {
         schema: "organizer-reader-preview/1",
-        event: shown.event, venueAssignments: draft.venue.assignments, officialSource: draft.officialSource,
+        event: shown.event, venueAssignments: draft.venue.assignments, officialSource: shown.officialSource,
         references: referenceSnapshot ? referenceSnapshot.files.map((file) => JSON.parse(file.content) as unknown) : [],
         placements: (imported?.rows ?? []).flatMap((row, index) => row.codes.map((boothCode) => ({
           sourceRow: row.source_row, dayId: row.day_id, venueSpaceId: row.venue_space_id,

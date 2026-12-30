@@ -23,7 +23,7 @@ const sourcesOf = (change: OrganizerAmendmentChange) => change.kind === "added" 
 /** The event as this correction would publish it: the published values with
  * the saved declaration applied. The form edits these and the save sends them
  * whole; the server keeps only what differs from the published event. */
-type SettingsForm = { name: string; aliases: string[]; days: Record<string, string>; schedule: EventScheduleItem[];
+type SettingsForm = { name: string; aliases: string[]; days: Record<string, string>; schedule: EventScheduleItem[]; officialSourceUrl: string;
   /** Unlike the others, undefined is its own answer: keep the published picture. */
   image?: EventImage | null };
 function settingsForm(detail: OrganizerAmendmentDetail): SettingsForm {
@@ -34,6 +34,7 @@ function settingsForm(detail: OrganizerAmendmentDetail): SettingsForm {
     aliases: detail.settings?.aliases ?? event.aliases ?? [],
     days: Object.fromEntries(event.days.map((day) => [String(day.id), dates.get(String(day.id)) ?? day.dateLabel])),
     schedule: detail.settings?.schedule ?? event.schedule ?? [],
+    officialSourceUrl: detail.settings?.officialSourceUrl ?? event.officialData.eventUrl,
     ...(detail.settings?.image !== undefined ? { image: detail.settings.image } : {}),
   };
 }
@@ -94,7 +95,7 @@ export function OrganizerAmendmentPanel({ detail, onChanged, onDirtyChange, onSa
       const result = await saveOrganizerAmendment(detail.event.id, loaded.version, changes, settings ? {
         name: settings.name, aliases: settings.aliases,
         days: Object.entries(settings.days).map(([id, date]) => ({ id, date })),
-        schedule: settings.schedule,
+        schedule: settings.schedule, officialSourceUrl: settings.officialSourceUrl,
         ...(settings.image !== undefined ? { image: settings.image } : {}),
       } : undefined);
       const next = { ...loaded, version: result.version, changes, impact: result.impact,
@@ -241,6 +242,7 @@ function SettingsFields({ candidateId, baseline, value, disabled, onChange }: {
   return <fieldset className={`${styles.subpanel} ${styles.amendmentFields}`} disabled={disabled} aria-label="活動設定">
     <h4>活動設定</h4>
     <label>活動名稱<input value={value.name} onChange={(event) => set((next) => { next.name = event.target.value; })} /></label>
+    <label>官方公告網址<input type="url" value={value.officialSourceUrl} onChange={(event) => set((next) => { next.officialSourceUrl = event.target.value; })} /></label>
     <div><div className={styles.row}><strong>活動別稱</strong>
       <button type="button" className={styles.ghost} disabled={value.aliases.length >= EVENT_ALIAS_MAX_COUNT}
         onClick={() => set((next) => { next.aliases.push(""); })}>新增別稱</button></div>
@@ -260,7 +262,7 @@ function SettingsFields({ candidateId, baseline, value, disabled, onChange }: {
 
 function SettingsImpact({ candidateId, impact }: { candidateId: string; impact: OrganizerAmendmentSettingsImpact[] }) {
   const label = (item: OrganizerAmendmentSettingsImpact) => item.field === "name" ? "活動名稱" : item.field === "aliases" ? "活動別稱"
-    : item.field === "schedule" ? "活動時間" : item.field === "image" ? "活動圖片" : `${item.label}日期`;
+    : item.field === "schedule" ? "活動時間" : item.field === "image" ? "活動圖片" : item.field === "officialSourceUrl" ? "官方公告網址" : `${item.label}日期`;
   const value = (item: OrganizerAmendmentSettingsImpact, side: "before" | "after") => {
     const raw = item[side];
     const content = Array.isArray(raw) ? raw.map((entry) => typeof entry === "string" ? entry : `${entry.label} ${eventScheduleTime(entry)}`) : raw;
