@@ -8,6 +8,8 @@ const vite = await createServer({ configFile: false, root: process.cwd(), server
 const environment = vite.environments.ssr;
 if (!isRunnableDevEnvironment(environment)) throw new Error("Vite SSR test environment is not runnable.");
 const { CircleDetails, CircleMediaGallery, DayItinerary, SearchResults } = await environment.runner.import("/app/event-workspace-panels.tsx");
+const { PublicationPreview } = await environment.runner.import("/app/circle-portal/portal-app.tsx");
+const { getEventDefinition } = await environment.runner.import("/app/event-catalog.ts");
 const { LocaleProvider } = await environment.runner.import("/app/i18n/locale-context.tsx");
 after(() => vite.close());
 
@@ -204,4 +206,10 @@ test("the shared circle details follow the interface language and leave the circ
   assert.match(markup, /href="\/circle\?event=ff47&amp;circle=c-B03&amp;lang=en"/, "the claim link keeps the language");
   assert.match(markup, /移動社團|完整販售資訊|官方網站/);
   assert.doesNotMatch(markup, /已移動攤位|看新攤位|資料來源|認領/);
+});
+
+test("the circle's preview lists every booth, two on the same day included", () => {
+  const at = (boothCode) => ({ ...record, code: boothCode, recordId: boothCode, placement: { ...record.placement, id: boothCode, boothCode } });
+  const markup = renderToStaticMarkup(React.createElement(PublicationPreview, { event: getEventDefinition("sample"), records: [at("D39"), at("D40")] }));
+  assert.match(markup, /攤位：[^<]*D39、D40。以下預覽 DAY 1 D39，其他攤位的內容相同。/);
 });

@@ -327,6 +327,7 @@
   letter-spacing: normal;
 }
 .matchList b { display: block; font-size: 14px; }
+.matchList small { color: var(--muted); }
 
 /* Turnstile renders its own iframe: 300×65, or 150×140 where the form is
    narrower than 300px (`turnstile-widget.tsx` picks, and marks `data-size`).

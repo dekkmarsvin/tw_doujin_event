@@ -47,7 +47,9 @@ async function upload(cookie, circleId) {
 test("a circle claims itself, is approved, and only its saved content reaches readers", async () => {
   assert.equal((await api.call("GET", "/api/circle/search?q=北風")).status, 401, "the catalog search needs a session");
   const search = await api.call("GET", "/api/circle/search?q=北風", { cookie: owner });
-  assert.deepEqual((await search.json()).circles.map((circle) => circle.id), [NORTH]);
+  assert.deepEqual((await search.json()).circles, [{ id: NORTH, name: "北風畫室", placements: [
+    { day: 1, boothCode: "S01", status: "active" }, { day: 2, boothCode: "S01", status: "active" },
+  ] }], "the matches carry the booths a circle recognises itself by");
 
   const claimId = await claim(owner, NORTH);
   assert.equal(await published(NORTH), undefined);

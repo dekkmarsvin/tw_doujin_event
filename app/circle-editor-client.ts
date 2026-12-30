@@ -12,6 +12,7 @@ export function requestAdminServiceCheck() {
 }
 import { notificationParameters } from "./notification-navigation";
 import { SESSION_EXPIRED_EVENT, forgetSignedIn, rememberSignedIn } from "./session-hint";
+import type { MetadataPlacement } from "./seo";
 import type { AdminCircleDetail } from "./admin-circle-detail";
 export type { AdminCircleDetail, AdminCircleClaim, AdminCircleHistory } from "./admin-circle-detail";
 import type { AdminAccountCircleSearchResponse, AdminAccountDetailResponse } from "./admin-account-detail";
@@ -179,6 +180,7 @@ export function deleteMyAccount(email: string) {
 export type CircleMatch = {
   id: string;
   name: string;
+  placements: MetadataPlacement[];
   /** Only on the exact entry lookup: someone already holds a verified claim. */
   claimed?: boolean;
 };

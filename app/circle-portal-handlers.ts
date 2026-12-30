@@ -19,6 +19,7 @@ export type CircleLookup = {
   name: string;
   nameKey: string;
   sourceRow: number | null;
+  placements: { day: string | number; boothCode: string; status: "active" | "cancelled" | "moved" }[];
 };
 
 type PortalConfig = {
