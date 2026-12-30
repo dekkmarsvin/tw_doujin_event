@@ -37,6 +37,7 @@ async function open(role, entry = "/admin", pendingService = false, viewport, ev
   };
   const siteState = () => ({ settings: siteSettings, publicationMode: eventOverview ? "disabled" : "r2", services: serviceChecks });
   let failure = 0, settingsFailure = false;
+  let draftConflict = true;
   let detailFailure = 0, partialTakedown = false;
   let accountFailure = 0, candidateFailure = 0, queueFailure = 0;
   const accountStatuses = new Map();
@@ -99,6 +100,11 @@ async function open(role, entry = "/admin", pendingService = false, viewport, ev
           organizer: { applications: 2, submissions: 1 } });
       }
       if (path === "/api/organizer/events") return candidateFailure ? reply({ error: "無法取得活動工作版次。" }, candidateFailure) : reply({ events: candidates });
+      if (path === "/api/organizer/events/unlinked-one" && method === "DELETE") {
+        if (draftConflict) { draftConflict = false; return reply({ error: "草稿已更新，請重新載入。" }, 409); }
+        candidates.splice(candidates.findIndex(item => item.id === "unlinked-one"), 1);
+        return reply({ ok: true });
+      }
       if (path === "/api/organizer/events/sample-failed-amend") {
         const event = candidates.find(item => item.id === "sample-failed-amend");
         return reply({ event: { ...event, eventIdLocked: true }, publicationAvailable: false,
@@ -524,6 +530,20 @@ try {
   await assertNoOverflow(eventDesktop.page);
   await journey.capture(eventDesktop.page, "admin-event-list-desktop");
   await eventDesktop.page.screenshot({ path: `${output}/issue510-desktop.png`, fullPage: true, mask: [eventDesktop.page.locator('[class*="identityWho"]')] });
+  assert.equal(await index.getByRole("button", { name: /^刪除(修正)?草稿$/ }).count(), 3, "only unpublished drafts offer deletion");
+  const draftEntry = index.getByRole("article", { name: "同名草稿", exact: true }).filter({ hasText: "日期未定" });
+  await draftEntry.getByRole("button", { name: "刪除草稿", exact: true }).click();
+  const deletion = eventDesktop.page.getByRole("dialog", { name: "刪除「同名草稿」的草稿？", exact: true });
+  await journey.capture(eventDesktop.page, "admin-delete-draft-dialog");
+  await deletion.getByRole("button", { name: "刪除草稿", exact: true }).click();
+  await deletion.getByRole("alert").waitFor();
+  assert.equal(await index.getByRole("article", { name: "同名草稿", exact: true }).count(), 2, "a refused deletion keeps the draft listed");
+  await deletion.getByRole("button", { name: "刪除草稿", exact: true }).click();
+  await eventDesktop.page.getByRole("status").filter({ hasText: "草稿已刪除。" }).waitFor();
+  assert.equal(await index.getByRole("article", { name: "同名草稿", exact: true }).count(), 1, "only the chosen draft leaves the list");
+  assert.deepEqual(eventDesktop.requests.filter(request => request.method === "DELETE").map(request => [request.path, request.body]),
+    Array(2).fill(["/api/organizer/events/unlinked-one", { expectedVersion: 3 }]));
+  await journey.capture(eventDesktop.page, "admin-delete-draft-result");
   await failedEdition.getByRole("link", { name: "查看處理方式", exact: true }).click();
   await eventDesktop.page.getByRole("heading", { name: "檢查與發布", exact: true }).waitFor();
   assert.equal(await eventDesktop.page.getByRole("combobox", { name: "活動版本", exact: true }).inputValue(), "sample-failed-amend", "a newer edition does not replace the requested failed workspace");

@@ -430,7 +430,8 @@ test("deleting the workspace an application opened keeps the decision", async ()
   const applicant = await api.signIn("third@example.test", { audience: "organizer" });
   const applications = async () => (await ok(await api.call("GET", "/api/organizer/applications", { cookie: applicant }))).applications;
   const [approved] = (await applications()).filter((entry) => entry.status === "approved");
-  await ok(await api.call("DELETE", `/api/organizer/events/${approved.candidateId}`, { cookie: applicant, body: { expectedVersion: 1 } }));
+  // An admin who is not a member of the workspace may delete it too.
+  await ok(await api.call("DELETE", `/api/organizer/events/${approved.candidateId}`, { cookie: admin, body: { expectedVersion: 1 } }));
   const after = (await applications()).find((entry) => entry.id === approved.id);
   assert.deepEqual([after.status, after.candidateId], ["approved", null]);
 });
