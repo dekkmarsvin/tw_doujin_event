@@ -358,6 +358,11 @@ try {
     if (request.method() !== "GET" && new URL(request.url()).pathname.startsWith("/api/circle/")) guideWrites++;
   };
   circle.on("request", countGuideWrites);
+  // Headless browsers have no share sheet; record what the page hands to it.
+  await circle.evaluate(() => {
+    navigator.canShare = data => data.files?.every(file => file.type === "image/png") ?? true;
+    navigator.share = async data => { window.guideShare = { text: data.text, types: data.files.map(file => file.type), size: data.files[0].size }; };
+  });
   await guideEntry.click();
   const guide = circle.getByRole("dialog", { name: "製作攤位導引圖", exact: true });
   await guide.getByRole("button", { name: "下載 PNG", exact: true }).waitFor();
@@ -368,6 +373,14 @@ try {
   await guideDay.selectOption({ index: 1 });
   await guide.getByRole("button", { name: "更換社團圖片", exact: true }).waitFor();
   assert.match(await guide.getByRole("textbox", { name: "貼文文字", exact: true }).inputValue(), /^9\/2（/, "the post follows the chosen day");
+  const guidePost = guide.getByRole("textbox", { name: "貼文文字", exact: true });
+  await guidePost.fill(`${await guidePost.inputValue()}\n新刊兩本`);
+  await guide.getByRole("button", { name: "分享圖片與文字", exact: true }).click();
+  await circle.waitForFunction(() => window.guideShare);
+  const guideShare = await circle.evaluate(() => window.guideShare);
+  assert.deepEqual(guideShare.types, ["image/png"]);
+  assert.ok(guideShare.size > 0);
+  assert.equal(guideShare.text, await guidePost.inputValue(), "the edited post goes out with the image");
   const pngDownload = circle.waitForEvent("download");
   await guide.getByRole("button", { name: "下載 PNG", exact: true }).click();
   const pngBytes = await readFile(await (await pngDownload).path());

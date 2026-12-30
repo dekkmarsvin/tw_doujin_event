@@ -75,6 +75,8 @@ const rows = [
   ["GIF 最長邊 900 px，循環播放。", "GIF loops with a maximum side of 900 px.", "GIF は長辺 900 px でループ再生します。"],
   ["下載 PNG", "Download PNG", "PNG をダウンロード"],
   ["下載 GIF", "Download GIF", "GIF をダウンロード"],
+  ["分享圖片與文字", "Share image and text", "画像と投稿文をシェア"],
+  ["無法開啟分享，請改用下載與複製貼文文字。", "Could not open sharing. Download the image and copy the post text instead.", "シェアを開けませんでした。画像をダウンロードし、投稿文をコピーしてください。"],
   ["正在製作檔案…", "Creating file…", "ファイルを作成中…"],
   ["從{entrance}出發", "From {entrance}", "{entrance} から出発"],
   ["我的攤位在這裡！", "Find my booth here!", "私のスペースはここです！"],
