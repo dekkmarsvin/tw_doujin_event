@@ -11,7 +11,7 @@ export type CardSettings = {
 export type CardScene = {
   settings: CardSettings; map: HTMLImageElement; mapSize: EventMapLayout;
   picture: HTMLImageElement | null; qr: boolean[][];
-  start: MapPoint | null; target: MapPoint; waypoints: MapPoint[]; route: boolean;
+  start: MapPoint | null; target: MapPoint; booths?: readonly { code: string; rect: MapRect }[]; waypoints: MapPoint[]; route: boolean;
 };
 export const CARD_SIZES = { landscape: [1200, 675], square: [1080, 1080], portrait: [1080, 1350] } as const;
 
@@ -93,7 +93,13 @@ export function cardGeometry(scene: CardScene) {
     };
     scene.mapSize.rows.forEach(row => { const p = rowLabelPlacement(row); if (p) addLabel(row.label, p, "row"); });
     if (scene.start) addLabel(scene.settings.entrance, scene.start, "entrance");
-    addLabel(scene.settings.booth, scene.target, "booth");
+    if (scene.booths) {
+      // Neighbours share one label: two stacked labels could sit in the wrong order.
+      const booths = scene.booths.map(({ code, rect }) => ({ code, point: { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 } }));
+      const near = (point: MapPoint) => Math.hypot(point.x - scene.target.x, point.y - scene.target.y) * scale < 80;
+      addLabel(booths.filter(booth => near(booth.point)).map(booth => booth.code).join("、"), scene.target, "booth");
+      for (const booth of booths) if (!near(booth.point)) addLabel(booth.code, booth.point, "booth");
+    } else addLabel(scene.settings.booth, scene.target, "booth");
     return { map, scale, project, labels };
   };
   let fitted = fit(mapBox);
@@ -182,6 +188,12 @@ export function drawCard(canvas: HTMLCanvasElement, scene: CardScene, progress: 
   }
   ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.roundRect(g.mapBox.x - 8, g.mapBox.y - 8, g.mapBox.width + 16, g.mapBox.height + 16, 14); ctx.fill();
   ctx.drawImage(scene.map, g.crop.x, g.crop.y, g.crop.width, g.crop.height, g.map.x, g.map.y, g.map.width, g.map.height);
+  if (scene.booths && scene.booths.length > 1) {
+    ctx.save(); ctx.beginPath(); ctx.rect(g.map.x, g.map.y, g.map.width, g.map.height); ctx.clip();
+    ctx.fillStyle = scene.settings.color;
+    for (const { rect } of scene.booths) { const p = g.project(rect); ctx.fillRect(p.x, p.y, rect.width * g.scale, rect.height * g.scale); }
+    ctx.restore();
+  }
   if (scene.picture) {
     const p = g.picture, img = scene.picture;
     ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.roundRect(p.x - 7, p.y - 7, p.width + 14, p.height + 14, 10); ctx.fill();
