@@ -21,11 +21,17 @@ const qrModules = (value: string) => {
 };
 const BACKGROUNDS = ["#f5f1e8", "#e8f3f0", "#eaf0fa", "#f6eaf1", "#ffffff"];
 
-export default function BoothGuideEditor({ event, day, venueId, layout, placement, name, choose, pictureUrl, pictureReadUrl }: { event: EventDefinition; day: string | number; venueId: string; layout: EventMapLayout; placement: Placement; name: string; choose: React.ReactNode; pictureUrl?: string; pictureReadUrl?: string }) {
+export default function BoothGuideEditor({ event, day, venueId, layout, placements, name, choose, pictureUrl, pictureReadUrl }: { event: EventDefinition; day: string | number; venueId: string; layout: EventMapLayout; placements: Placement[]; name: string; choose: React.ReactNode; pictureUrl?: string; pictureReadUrl?: string }) {
   const t = useGuideText();
   const { locale } = useLocale();
-  const slot = layout.rows.flatMap(row => row.slots).find(item => item.code === placement.boothCode)!;
-  const target = useMemo(() => ({ x: slot.rect.x + slot.rect.width / 2, y: slot.rect.y + slot.rect.height / 2 }), [slot]);
+  const circleId = placements[0].circleId;
+  const codes = placements.map(item => item.boothCode).join("、");
+  const booths = useMemo(() => {
+    const slots = layout.rows.flatMap(row => row.slots);
+    return placements.flatMap(item => slots.find(slot => slot.code === item.boothCode) ?? []);
+  }, [layout, placements]);
+  // A drawn route ends at the first booth; the others are coloured on the map.
+  const target = useMemo(() => ({ x: booths[0].rect.x + booths[0].rect.width / 2, y: booths[0].rect.y + booths[0].rect.height / 2 }), [booths]);
   const entrances = layout.accessPoints.filter(item => item.kind !== "exit");
   const [entranceId, setEntranceId] = useState(entrances[0]?.id ?? "custom");
   const [customStart, setCustomStart] = useState<MapPoint | null>(null);
@@ -37,25 +43,25 @@ export default function BoothGuideEditor({ event, day, venueId, layout, placemen
   const [playing, setPlaying] = useState(false);
   const [settings, setSettings] = useState<CardSettings>(() => ({
     format: "portrait", title: name, subtitle: `${event.name} ｜ ${eventDayCalendarDate(event, day) ? dayDateLabel(eventDayCalendarDate(event, day)!, locale) : event.days.find(item => item.id === day)!.dateLabel} ｜ ${event.venueAssignments.find(item => item.venueSpaceId === venueId)!.venueSpaceName}`,
-    account: "", booth: placement.boothCode, entrance: entrance?.label ?? "", color: COLORS[0], background: BACKGROUNDS[0], lineWidth: 4, duration: 4,
+    account: "", booth: codes, entrance: entrance?.label ?? "", color: COLORS[0], background: BACKGROUNDS[0], lineWidth: 4, duration: 4,
     marker: "dot", showConnector: false, showQr: true, closeup: true, pictureFit: "contain",
   }));
   const [mapImage, setMapImage] = useState<HTMLImageElement | null>(null);
   const [picture, setPicture] = useState<HTMLImageElement | null>(null);
   const qr = useMemo(() => {
-    const url = new URL(PUBLIC_ORIGIN); url.search = new URLSearchParams({ event: event.id, day: String(day), venueSpaceId: venueId, selectedCircle: placement.circleId, selectedBooth: placement.boothCode }).toString();
+    const url = new URL(PUBLIC_ORIGIN); url.search = new URLSearchParams({ event: event.id, day: String(day), venueSpaceId: venueId, selectedCircle: circleId, selectedBooth: booths[0].code }).toString();
     return qrModules(url.href);
-  }, [event.id, day, venueId, placement.circleId, placement.boothCode]);
+  }, [event.id, day, venueId, circleId, booths]);
   const [notice, setNotice] = useState("");
   const [style, setStyle] = useState<"callout" | "route">("callout");
   const callout = style === "callout";
-  const facts = useMemo(() => boothFacts(event, day, event.venueAssignments.find(item => item.venueSpaceId === venueId)!, placement.circleId, locale), [event, day, venueId, placement.circleId, locale]);
+  const facts = useMemo(() => boothFacts(event, day, event.venueAssignments.find(item => item.venueSpaceId === venueId)!, circleId, locale), [event, day, venueId, circleId, locale]);
   const pageQr = useMemo(() => qrModules(facts.url), [facts.url]);
   const [headline, setHeadline] = useState(() => t("我的攤位在這裡！"));
   const [newBook, setNewBook] = useState(false);
   const [post, setPost] = useState(() => [
     t("{date}{event} 參加！", { date: facts.date, event: [event.name, facts.day].filter(Boolean).join(" ") }),
-    `📍 ${facts.venue} ${placement.boothCode}`, `📚 ${name}`, facts.hashtag, "", t("攤位與品書 👇"), facts.url,
+    `📍 ${facts.venue} ${codes}`, `📚 ${name}`, facts.hashtag, "", t("攤位與品書 👇"), facts.url,
   ].join("\n"));
   const [postNotice, setPostNotice] = useState("");
   const postBox = useRef<HTMLTextAreaElement>(null);
@@ -70,12 +76,12 @@ export default function BoothGuideEditor({ event, day, venueId, layout, placemen
     const svg = mapSource.current?.querySelector("svg");
     if (svg) void snapshotMap(svg, layout.width, layout.height).then(image => { if (active) setMapImage(image); }).catch(() => { if (active) setNotice(t("地圖圖片無法準備，請重新整理。")); });
     return () => { active = false; };
-  }, [layout, event.id, day, venueId, placement.circleId, placement.boothCode, t]);
-  const scene: CardScene | null = mapImage ? { settings: { ...settings, entrance: entrance?.label ?? t("指定起點"), fromEntrance: t("從{entrance}出發", { entrance: entrance?.label ?? t("指定起點") }) }, map: mapImage, mapSize: layout, picture, qr, start, target, waypoints, route } : null;
+  }, [layout, event.id, day, venueId, circleId, t]);
+  const scene: CardScene | null = mapImage ? { settings: { ...settings, entrance: entrance?.label ?? t("指定起點"), fromEntrance: t("從{entrance}出發", { entrance: entrance?.label ?? t("指定起點") }) }, map: mapImage, mapSize: layout, picture, qr, start, target, booths, waypoints, route } : null;
   const calloutScene: CalloutScene | null = mapImage ? {
-    map: mapImage, layout, slot: slot.rect, picture, qr: settings.showQr ? pageQr : null, color: settings.color, background: settings.background,
+    map: mapImage, layout, slots: booths.map(item => item.rect), picture, qr: settings.showQr ? pageQr : null, color: settings.color, background: settings.background,
     eventName: event.name, headline, subline: `${facts.fullDate}  ${event.venueAssignments.find(item => item.venueSpaceId === venueId)!.venueName}`,
-    day: facts.day, date: facts.date, venue: facts.venue, booth: placement.boothCode, tag: newBook ? t("新刊") : "", circle: name, account: settings.account,
+    day: facts.day, date: facts.date, venue: facts.venue, booth: codes, tag: newBook ? t("新刊") : "", circle: name, account: settings.account,
     qrCaption: t("掃描看攤位與品書"), host: new URL(PUBLIC_ORIGIN).host,
   } : null;
   useEffect(() => {
@@ -132,7 +138,7 @@ export default function BoothGuideEditor({ event, day, venueId, layout, placemen
     const index = drag.current.index; drag.current.moved = true;
     setWaypoints(current => current.map((item, i) => i === index ? point : item));
   }
-  const makePng = () => pngFile(placement.boothCode, target => { if (callout) drawCallout(target, calloutScene!); else drawCard(target, scene!); });
+  const makePng = () => pngFile(codes, target => { if (callout) drawCallout(target, calloutScene!); else drawCard(target, scene!); });
   async function download(kind: "png" | "gif") {
     if (!scene || busy !== null) return;
     setPlaying(false); setMode("view"); setNotice(""); setBusy(0);

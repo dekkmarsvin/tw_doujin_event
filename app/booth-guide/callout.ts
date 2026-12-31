@@ -3,7 +3,7 @@ import { drawQr, text as fitText } from "./card";
 
 /** A map close-up with a card pointing at the booth. PNG only, always 4:5. */
 export type CalloutScene = {
-  map: HTMLImageElement; layout: EventMapLayout; slot: MapRect;
+  map: HTMLImageElement; layout: EventMapLayout; slots: readonly MapRect[];
   picture: HTMLImageElement | null; qr: boolean[][] | null;
   color: string; background: string;
   eventName: string; headline: string; subline: string;
@@ -21,8 +21,13 @@ const text = (ctx: CanvasRenderingContext2D, value: string, x: number, y: number
 
 const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(high, value));
 
-export function calloutGeometry({ layout, slot, bubble, qrModules }: {
-  layout: Pick<EventMapLayout, "width" | "height" | "rows">; slot: MapRect;
+const union = (a: MapRect, b: MapRect): MapRect => {
+  const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y);
+  return { x, y, width: Math.max(a.x + a.width, b.x + b.width) - x, height: Math.max(a.y + a.height, b.y + b.height) - y };
+};
+
+export function calloutGeometry({ layout, slots, bubble, qrModules }: {
+  layout: Pick<EventMapLayout, "width" | "height" | "rows">; slots: readonly MapRect[];
   bubble: { width: number; height: number }; qrModules: number;
 }) {
   const footerHeight = Math.max(126, qrModules ? (qrModules + 8) * 3 : 0);
@@ -32,6 +37,15 @@ export function calloutGeometry({ layout, slot, bubble, qrModules }: {
   // the zoom; a small hall is enlarged further to fill the panel.
   const sides = layout.rows.flatMap(row => row.slots.map(({ rect }) => Math.min(rect.width, rect.height))).sort((a, b) => a - b);
   const scale = Math.max(24 / sides[Math.floor(sides.length / 2)], panel.width / layout.width, panel.height / layout.height);
+  // Frame every booth that leaves the card room above or below them. One in a
+  // distant row stays on the overview instead of shrinking the numbers.
+  const focus = [slots[0]];
+  let slot = slots[0];
+  for (const other of slots.slice(1)) {
+    const both = union(slot, other);
+    if (both.width * scale > panel.width - 24 || both.height * scale > panel.height - 2 * (TAIL + bubble.height + 12)) continue;
+    slot = both; focus.push(other);
+  }
   const crop = { x: 0, y: 0, width: panel.width / scale, height: panel.height / scale };
   crop.x = clamp(slot.x + slot.width / 2 - crop.width / 2, 0, layout.width - crop.width);
   crop.y = clamp(slot.y + slot.height / 2 - crop.height * .45, 0, layout.height - crop.height);
@@ -43,7 +57,13 @@ export function calloutGeometry({ layout, slot, bubble, qrModules }: {
     x: clamp(centre - bubble.width / 2, panel.x + 12, panel.x + panel.width - bubble.width - 12),
     y: below ? target.y + target.height + TAIL : target.y - TAIL - bubble.height, ...bubble,
   };
-  const tail = { x: centre, y: below ? target.y + target.height + 6 : target.y - 6, base: clamp(centre, box.x + 52, box.x + box.width - 52) };
+  // The tip touches one of the circle's booths, not a stranger's between them.
+  const edge = (r: MapRect) => below ? r.y + r.height : -r.y;
+  const outer = Math.max(...focus.map(edge));
+  const tip = focus.filter(r => outer - edge(r) < 1).map(project)
+    .map(r => clamp(centre, r.x + Math.min(8, r.width / 2), r.x + r.width - Math.min(8, r.width / 2)))
+    .sort((a, b) => Math.abs(a - centre) - Math.abs(b - centre))[0];
+  const tail = { x: focus.length > 1 ? tip : centre, y: below ? target.y + target.height + 6 : target.y - 6, base: clamp(focus.length > 1 ? tip : centre, box.x + 52, box.x + box.width - 52) };
   return { panel, footer, crop, scale, project, target, box, tail, below };
 }
 
@@ -58,13 +78,13 @@ function pictureSize(picture: HTMLImageElement | null) {
 }
 
 export function drawCallout(canvas: HTMLCanvasElement, scene: CalloutScene) {
-  const { layout, slot, color } = scene;
+  const { layout, slots, color } = scene;
   canvas.width = WIDTH; canvas.height = HEIGHT;
   const ctx = canvas.getContext("2d")!;
   const pic = pictureSize(scene.picture);
   const textHeight = 42 + 92 + (scene.tag ? 40 : 0) + 52 + (scene.account ? 36 : 0);
   const bubble = { width: pic ? pic.width + 386 : 420, height: Math.max(textHeight, pic?.height ?? 0) + 48 };
-  const g = calloutGeometry({ layout, slot, bubble, qrModules: scene.qr?.length ?? 0 });
+  const g = calloutGeometry({ layout, slots, bubble, qrModules: scene.qr?.length ?? 0 });
 
   ctx.fillStyle = scene.background; ctx.fillRect(0, 0, WIDTH, HEIGHT);
   // Header: which event, which day, which hall.
@@ -89,14 +109,14 @@ export function drawCallout(canvas: HTMLCanvasElement, scene: CalloutScene) {
     ctx.fillStyle = fill; ctx.font = `700 ${size}px ${FONT}`;
     ctx.fillText(value, r.x + r.width / 2, r.y + r.height / 2 + 1, r.width - 4);
   };
-  let targetNumber = scene.booth;
+  const own: { number: string; rect: MapRect }[] = [];
   ctx.fillStyle = "#cfe6df";
   for (const { rect } of layout.rows.flatMap(row => row.slots)) { const r = g.project(rect); ctx.fillRect(r.x - 6, r.y - 6, r.width + 12, r.height + 12); }
   for (const row of layout.rows) {
     for (const item of row.slots) {
       const short = item.code.startsWith(row.label) ? item.code.slice(row.label.length).replace(/^[-\s]*0*(?=.)/, "") : item.code;
-      if (item.code === scene.booth) targetNumber = short;
       const r = g.project(item.rect);
+      if (slots.includes(item.rect)) own.push({ number: short, rect: r });
       ctx.fillStyle = "#fff"; ctx.fillRect(r.x, r.y, r.width, r.height);
       ctx.strokeStyle = "#a9bab5"; ctx.lineWidth = 1; ctx.strokeRect(r.x, r.y, r.width, r.height);
       number(short, r, "#39464f");
@@ -113,12 +133,14 @@ export function drawCallout(canvas: HTMLCanvasElement, scene: CalloutScene) {
     rounded(ctx, { x: x - width / 2, y: y - 22, width, height: 44 }, 6, "#fff");
     ctx.fillStyle = INK; ctx.fillText(row.label, x, y + 2);
   }
-  const t = g.target, cx = t.x + t.width / 2, cy = t.y + t.height / 2;
   ctx.fillStyle = color;
-  for (const [radius, alpha] of [[54, .18], [38, .24]]) { ctx.globalAlpha = alpha; ctx.beginPath(); ctx.arc(cx, cy, radius, 0, Math.PI * 2); ctx.fill(); }
+  for (const [radius, alpha] of [[54, .18], [38, .24]]) { ctx.globalAlpha = alpha; ctx.beginPath();
+    for (const { rect: r } of own) { const cx = r.x + r.width / 2, cy = r.y + r.height / 2; ctx.moveTo(cx + radius, cy); ctx.arc(cx, cy, radius, 0, Math.PI * 2); }
+    ctx.fill(); }
   ctx.globalAlpha = 1;
-  const marked = { x: t.x - 4, y: t.y - 4, width: t.width + 8, height: t.height + 8 };
-  rounded(ctx, marked, 4, color); number(targetNumber, marked, "#fff");
+  const marked = own.map(({ number: value, rect: r }) => ({ value, rect: { x: r.x - 4, y: r.y - 4, width: r.width + 8, height: r.height + 8 } }));
+  for (const { rect } of marked) rounded(ctx, rect, 4, color);
+  for (const { value, rect } of marked) number(value, rect, "#fff");
   ctx.restore();
 
   // Card: outline and tail are one path, so the border never crosses the join.
@@ -150,8 +172,8 @@ export function drawCallout(canvas: HTMLCanvasElement, scene: CalloutScene) {
   ctx.drawImage(scene.map, m.x, m.y, m.width, m.height);
   ctx.strokeStyle = INK; ctx.lineWidth = 3;
   ctx.strokeRect(m.x + g.crop.x * mini + 1.5, m.y + g.crop.y * mini + 1.5, g.crop.width * mini - 3, g.crop.height * mini - 3);
-  ctx.fillStyle = color; ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.beginPath();
-  ctx.arc(m.x + (slot.x + slot.width / 2) * mini, m.y + (slot.y + slot.height / 2) * mini, 7, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = color; ctx.strokeStyle = "#fff"; ctx.lineWidth = 2;
+  for (const slot of slots) { ctx.beginPath(); ctx.arc(m.x + (slot.x + slot.width / 2) * mini, m.y + (slot.y + slot.height / 2) * mini, 7, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); }
   ctx.restore();
   const side = scene.qr ? (scene.qr.length + 8) * 3 : 0;
   const right = f.x + f.width - (side ? side + 22 : 0), captionWidth = right - m.x - m.width - 24;

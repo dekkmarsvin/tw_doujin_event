@@ -63,7 +63,7 @@ function ChooseCircle({ event, day, venueId, data, areas }: { event: EventDefini
       {!filtered.some(item => item.id === id) && <option value={id}>{placement.boothCode} · {names.get(placement.circleId)}</option>}
       {filtered.map(item => <option key={item.id} value={item.id}>{item.boothCode} · {names.get(item.circleId)}</option>)}
     </select>{query && <small>{filtered.length ? `找到 ${filtered.length} 筆攤位` : "沒有符合的攤位，請換個關鍵字。"}</small>}</div>;
-  return <Editor key={id} event={event} day={day} venueId={venueId} layout={data.layout} placement={placement} name={names.get(placement.circleId)!} choose={choose} />;
+  return <Editor key={id} event={event} day={day} venueId={venueId} layout={data.layout} placements={placements.filter(item => item.circleId === placement.circleId)} name={names.get(placement.circleId)!} choose={choose} />;
 }
 
 createRoot(document.getElementById("root")!).render(<App />);

@@ -28,11 +28,11 @@ test("the portal offers only this circle's active placements in the event's date
   ] };
   const record = (id, changes = {}) => ({ placement: { id, eventId: "event", circleId: "mine", day: 1, area: "north", status: "active", ...changes } });
   const choices = guidePlacements(event, "mine", [
-    record("day2", { day: 2, area: "south" }), record("day1"), record("cancelled", { status: "cancelled" }),
+    record("day2", { day: 2, area: "south" }), record("day1"), record("day1-second"), record("cancelled", { status: "cancelled" }),
     record("moved", { status: "moved" }), record("other-circle", { circleId: "another" }),
     record("other-event", { eventId: "another" }), record("missing-day", { day: 3 }),
   ]);
-  assert.deepEqual(choices.map(item => [item.placement.id, item.venue.venueSpaceId]), [["day1", "north-hall"], ["day2", "south-hall"]]);
+  assert.deepEqual(choices.map(item => [item.placements.map(placement => placement.id), item.venue.venueSpaceId]), [[["day1", "day1-second"], "north-hall"], [["day2"], "south-hall"]]);
 });
 
 function assertReferencesVisible(input) {
@@ -81,7 +81,7 @@ test("the callout stays on the map and never covers its own booth, wherever the 
   const slots = [[0, 0], [1172, 0], [0, 1380], [1172, 1380], [600, 700], [600, 1100]].map(([x, y], i) => ({ code: `A${i}`, rect: { x, y, width: 28, height: 18 } }));
   for (const size of [{ width: 1200, height: 1400 }, { width: 2400, height: 1696 }, { width: 1200, height: 5000 }]) for (const { rect } of slots) {
     for (const bubble of [{ width: 420, height: 234 }, { width: 596, height: 310 }]) {
-      const g = calloutGeometry({ layout: { ...size, rows: [{ label: "A", orientation: "vertical", slots }] }, slot: rect, bubble, qrModules: 45 });
+      const g = calloutGeometry({ layout: { ...size, rows: [{ label: "A", orientation: "vertical", slots }] }, slots: [rect], bubble, qrModules: 45 });
       assert.ok(!intersects(g.box, g.target), "the booth stays visible");
       for (const r of [g.box, g.target]) {
         assert.ok(contains(g.panel, { x: Math.ceil(r.x), y: Math.ceil(r.y) }) && contains(g.panel, { x: Math.floor(r.x + r.width), y: Math.floor(r.y + r.height) }));
@@ -89,6 +89,25 @@ test("the callout stays on the map and never covers its own booth, wherever the 
       assert.ok(g.panel.y + g.panel.height < g.footer.y);
     }
   }
+});
+
+test("neighbouring booths share one close-up; a distant one never displaces them", () => {
+  const near = [{ x: 600, y: 700, width: 28, height: 18 }, { x: 656, y: 700, width: 28, height: 18 }], far = { x: 0, y: 4000, width: 28, height: 18 };
+  const layout = { width: 1200, height: 5000, rows: [{ label: "A", orientation: "horizontal", slots: [...near, far].map((rect, i) => ({ code: `A${i}`, rect })) }] };
+  const g = calloutGeometry({ layout, slots: [near[0], far, near[1]], bubble: { width: 596, height: 310 }, qrModules: 45 });
+  for (const rect of near) {
+    const r = g.project(rect);
+    assert.ok(contains(g.panel, r) && contains(g.panel, { x: r.x + r.width, y: r.y + r.height }), "both neighbours are in view");
+    assert.ok(!intersects(g.box, r), "the card covers neither");
+  }
+  assert.ok(near.map(g.project).some(r => g.tail.x >= r.x && g.tail.x <= r.x + r.width), "the card points at an own booth, not the gap");
+});
+
+test("neighbouring booths share one label on the route card and distant ones keep their own", () => {
+  const rect = (x, y) => ({ x, y, width: 20, height: 20 });
+  const booths = [{ code: "A10", rect: rect(915, 1040) }, { code: "A11", rect: rect(915, 1020) }, { code: "C01", rect: rect(400, 400) }];
+  const g = cardGeometry({ ...scene, booths, settings: { ...scene.settings, closeup: false } });
+  assert.deepEqual(g.labels.filter(label => label.kind === "booth").map(label => label.text), ["A10、A11", "C01"]);
 });
 
 test("the post names the chosen day and venue and links the circle's public page", () => {
